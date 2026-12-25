@@ -1,0 +1,125 @@
+import { useEffect, useState } from 'react'
+import type { SearchHit, SearchResult } from '../../../../contracts/search.js'
+import type { TextKey } from '../i18n/index.js'
+import { call } from '../lib/api.js'
+import { explain } from '../lib/errors.js'
+import { engineName, goAssistant, useStore, useT } from '../lib/store.js'
+import { dateLabel } from './DatePicker.js'
+import { whenLabel } from './SessionPane.js'
+
+interface Row {
+  key: string
+  type: TextKey
+  title: string
+  sub: string
+  hint?: string
+  go(): void | Promise<void>
+}
+const RECENT = 14
+
+export function SearchPage() {
+  const t = useT()
+  const query = useStore((s) => s.query)
+  const tick = useStore((s) => s.tick)
+  const workspaces = useStore((s) => s.workspaces)
+  const [result, setResult] = useState<SearchResult | null>(null)
+  const [error, setError] = useState('')
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean)
+
+  useEffect(() => {
+    let live = true
+    call('search.query', { query }).then(
+      (r) => live && (setResult(r), setError('')),
+      (e: unknown) => live && setError(explain(t, e))
+    )
+    return () => {
+      live = false
+    }
+  }, [query, tick])
+
+  const s = () => useStore.getState()
+  const actions: Row[] = [
+    { key: 'new', type: 'search.kind.action', title: t('search.new'), sub: t('search.new.sub'), hint: '⌘N', go: goAssistant },
+    { key: 'settings', type: 'search.kind.action', title: t('search.settings'), sub: t('search.settings.sub'), hint: '⌘,', go: () => s().openSettings('profile') },
+    { key: 'instr', type: 'search.kind.action', title: t('search.instr'), sub: t('set.instr.desc'), hint: '', go: () => s().openSettings('instr') },
+    { key: 'models', type: 'search.kind.action', title: t('search.models'), sub: t('search.models.sub'), hint: '', go: () => s().openSettings('models') }
+  ]
+
+  const row = (h: SearchHit): Row => {
+    const base = { key: `${h.kind}:${h.id}`, title: h.title }
+    if (h.kind === 'workspace') {
+      const ws = workspaces.find((w) => w.workspace.id === h.id)
+      const done = ws?.items.filter((i) => i.status === 'done').length ?? 0
+      const due = ws?.workspace.deadline ? t('ws.due', { date: dateLabel(t, ws.workspace.deadline) }) : t('ws.dueNone')
+      const sub = [t('search.wsDone', { done, total: ws?.items.length ?? 0 }), due]
+      return { ...base, type: 'search.kind.workspace', sub: sub.filter(Boolean).join(' · '), go: () => s().set({ page: { kind: 'workspace', workspaceId: h.id } }) }
+    }
+    if (h.kind === 'work_item') {
+      const item = workspaces.flatMap((w) => w.items).find((i) => i.id === h.id)
+      const sub = item ? [engineName(t, item.engine), t(`status.${item.status}`), item.due ? t('ws.due', { date: dateLabel(t, item.due) }) : ''] : [h.workspaceName]
+      return { ...base, type: 'search.kind.work_item', sub: sub.filter(Boolean).join(' · '), go: () => s().openSession(h.id) }
+    }
+    if (h.kind === 'artifact')
+      return {
+        ...base,
+        type: 'search.kind.artifact',
+        sub: `${h.workItemTitle} · ${whenLabel(t, h.updatedAt)}`,
+        go: () => s().openSession(h.workItemId).then(() => s().set({ sessionTab: 'outputs' }))
+      }
+    const who = h.author === 'user' ? t('left.you') : h.author === 'assistant' ? t('left.assistant') : h.workItemId ? engineName(t, h.author) : t('left.assistant')
+    if (h.workItemId === null) return { ...base, type: 'search.kind.main', sub: who, go: () => s().set({ page: { kind: 'assistant' } }) }
+    const id = h.workItemId
+    return { ...base, type: 'search.kind.message', sub: `${h.workItemTitle} · ${who}`, go: () => s().openSession(id).then(() => s().set({ sessionTab: 'chat' })) }
+  }
+
+  const recent: SearchHit[] = [
+    ...workspaces.filter((w) => !w.workspace.hidden).map((w): SearchHit => ({ kind: 'workspace', id: w.workspace.id, title: w.workspace.name })),
+    ...workspaces
+      .filter((w) => !w.workspace.hidden)
+      .flatMap((w) => w.items.map((i): SearchHit => ({ kind: 'work_item', id: i.id, workspaceId: w.workspace.id, workspaceName: w.workspace.name, title: i.title })))
+  ]
+  const searching = words.length > 0
+  const actionHits = actions.filter((a) => words.every((w) => `${a.title}${a.sub}`.toLowerCase().includes(w)))
+  const hits = result?.hits ?? []
+  const rows = searching ? [...actionHits, ...hits.map(row)] : [...actions.slice(0, 3), ...recent.map(row)].slice(0, RECENT)
+  const total = actionHits.length + (result?.total ?? 0)
+  const caption = searching ? (total > rows.length ? t('search.foundTop', { n: total, shown: rows.length }) : t('search.found', { n: total })) : t(workspaces.length > 0 ? 'search.recent' : 'search.start')
+
+  return (
+    <section className="search-page" aria-label={t('left.search')}>
+      <h1>{t('left.search')}</h1>
+      <div className="search-box">
+        <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#5A5E68" strokeWidth="2" strokeLinecap="round">
+          <circle cx="11" cy="11" r="7" />
+          <path d="m20 20-3.5-3.5" />
+        </svg>
+        <label htmlFor="search-input" className="sr">
+          {t('search.label')}
+        </label>
+        <input id="search-input" autoFocus maxLength={200} value={query} onChange={(e) => s().set({ query: e.target.value })} placeholder={t('search.placeholder')} />
+      </div>
+      <div className="search-caption">
+        <span style={{ flex: 1 }} role="status">
+          {caption}
+        </span>
+        {result && <span>{t('search.indexed', result.indexed)}</span>}
+      </div>
+      {error && <div className="inline-error">{error}</div>}
+      <div className="search-list">
+        {rows.map((r) => (
+          <button key={r.key} className="h-plain" onClick={() => void Promise.resolve(r.go()).catch((e: unknown) => setError(explain(t, e)))}>
+            <span className="type">{t(r.type)}</span>
+            <span className="texts">
+              <span className="name">{r.title}</span>
+              <span className="sub">{r.sub}</span>
+            </span>
+            <span className="hint" aria-hidden="true">
+              {r.hint ?? '›'}
+            </span>
+          </button>
+        ))}
+        {rows.length === 0 && result && <div className="none">{t('search.none')}</div>}
+      </div>
+    </section>
+  )
+}

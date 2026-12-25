@@ -1,0 +1,45 @@
+import { app, Menu } from 'electron'
+import type { UiLanguage } from '../../contracts/i18n.js'
+import { translate, type TextKey } from '../renderer/src/i18n/index.js'
+
+export function setMenu(language: UiLanguage): void {
+  const t = (key: TextKey) => translate(language, key)
+  Menu.setApplicationMenu(
+    Menu.buildFromTemplate([
+      {
+        label: 'Cord',
+        submenu: [
+          { role: 'about', label: t('menu.about') },
+          { type: 'separator' },
+          { role: 'hide', label: t('menu.hide') },
+          { role: 'hideOthers', label: t('menu.hideOthers') },
+          { role: 'unhide', label: t('menu.showAll') },
+          { type: 'separator' },
+          { role: 'quit', label: t('menu.quit') }
+        ]
+      },
+      {
+        label: t('menu.edit'),
+        submenu: [
+          { role: 'undo', label: t('menu.undo') },
+          { role: 'redo', label: t('menu.redo') },
+          { type: 'separator' },
+          { role: 'cut', label: t('menu.cut') },
+          { role: 'copy', label: t('menu.copy') },
+          { role: 'paste', label: t('menu.paste') },
+          { role: 'selectAll', label: t('menu.selectAll') }
+        ]
+      },
+      {
+        label: t('menu.window'),
+        submenu: [
+          { role: 'minimize', label: t('menu.minimize') },
+          { role: 'zoom', label: t('menu.zoom') },
+          { role: 'togglefullscreen', label: t('menu.fullscreen') },
+          { role: 'close', label: t('menu.close') },
+          ...(app.isPackaged ? [] : [{ type: 'separator' } as const, { role: 'toggleDevTools' } as const])
+        ]
+      }
+    ])
+  )
+}

@@ -1,0 +1,3 @@
+"NSDocumentsFolderUsageDescription" = "工作文件夹在这里时，Cord 要在里面读写文件。";
+"NSDesktopFolderUsageDescription" = "工作文件夹或新版安装包在桌面上时，Cord 要读取它们。";
+"NSDownloadsFolderUsageDescription" = "导出的内容会放进“下载”。";

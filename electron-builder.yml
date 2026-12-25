@@ -1,0 +1,35 @@
+appId: local.cord.app
+productName: Cord
+directories:
+  output: release
+  buildResources: build
+npmRebuild: false
+electronLanguages: [zh_CN, en]
+files:
+  - out/**
+  - package.json
+  - "!node_modules/{react,react-dom,scheduler,zustand}/**"
+  - "!node_modules/zod/src/**"
+  - "!node_modules/node-addon-api/**"
+  - "!node_modules/better-sqlite3/{deps,src}/**"
+  - "!node_modules/better-sqlite3/prebuilds/{win32,linux,linuxmusl}-*"
+  - "!node_modules/better-sqlite3/prebuilds/darwin-x64.node"
+asarUnpack:
+  - "**/*.node"
+extraResources:
+  - { from: build/zh_CN.lproj, to: zh_CN.lproj }
+  - { from: build/en.lproj, to: en.lproj }
+mac:
+  target: dmg
+  category: public.app-category.productivity
+  icon: build/icon.png
+  minimumSystemVersion: "27.0"
+  identity: "-"
+  hardenedRuntime: false
+  gatekeeperAssess: false
+  extendInfo:
+    NSDocumentsFolderUsageDescription: Cord reads and writes your work folders here.
+    NSDesktopFolderUsageDescription: Cord uses this when a work folder or an installer is on your desktop.
+    NSDownloadsFolderUsageDescription: Cord saves exports here.
+dmg:
+  artifactName: Cord-${version}.dmg

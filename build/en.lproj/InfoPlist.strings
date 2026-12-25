@@ -1,0 +1,3 @@
+"NSDocumentsFolderUsageDescription" = "Cord reads and writes files here when a work folder is in Documents.";
+"NSDesktopFolderUsageDescription" = "Cord uses this when a work folder or a new installer is on your desktop.";
+"NSDownloadsFolderUsageDescription" = "Exports are saved to Downloads.";

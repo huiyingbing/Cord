@@ -1,0 +1,20 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "lib": [
+      "ES2023"
+    ],
+    "types": [
+      "node"
+    ]
+  },
+  "include": [
+    "contracts/**/*.ts",
+    "core/**/*.ts",
+    "engines/**/*.ts",
+    "app/main/**/*.ts",
+    "app/preload/**/*.ts",
+    "app/shared/**/*.ts",
+    "electron.vite.config.ts"
+  ]
+}
