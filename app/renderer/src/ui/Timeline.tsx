@@ -8,10 +8,10 @@ import { hasWords, type Stage } from '../../../shared/markdown.js'
 import { signedBack, signedOutAt, stopCard, stopKind } from '../lib/agent.js'
 import { call } from '../lib/api.js'
 import { approvalLabel, hintsMode } from '../lib/approval.js'
-import { engineInitials } from '../lib/labels.js'
 import { share } from '../lib/live.js'
 import { engineName, useStore, useT, type T } from '../lib/store.js'
 import { refetch, type Act } from '../lib/talk.js'
+import { AgentLogo } from './AgentLogo.js'
 import { ChangedFiles, FilesToChange } from './ChangedFiles.js'
 import { UserText } from './FileRefs.js'
 import { useCopied } from './copy.js'
@@ -48,7 +48,7 @@ function SessionAssistant({ text }: { text: string }) {
           {t('left.assistant')}
           <span className="role">{t('session.secretary')}</span>
         </div>
-        <div className="bubble">{text}</div>
+        <div className="text">{text}</div>
       </div>
     </div>
   )
@@ -66,14 +66,7 @@ function CopyButton({ text, stage }: { text: string; stage?: Stage }) {
   )
 }
 
-export function EngineAvatar({ engine }: { engine: EngineId }) {
-  const t = useT()
-  return (
-    <span className="avatar-engine" aria-hidden="true">
-      {engineInitials(t, engine)}
-    </span>
-  )
-}
+const EngineAvatar = ({ engine }: { engine: EngineId }) => <AgentLogo engine={engine} className="face-agent small" />
 
 function workLine(t: T, run: Run, tools: number, files: number): string | null {
   if (run.status !== 'completed' || run.endedAt === null || (tools === 0 && files === 0)) return null
@@ -239,7 +232,7 @@ const MessageRow = memo(function MessageRow({ message: m, run, isLatest, reminde
   const stage = live ? 'live' : run && run.status !== 'completed' ? 'cut' : undefined
   const words = hasWords(m.text, stage)
   const copy = words && isLatest && !live && <CopyButton text={m.text} stage={stage} />
-  const reply = words && <Reply text={m.text} stage={stage} conversationId={m.conversationId} from={m.id} folder={folder} className={session ? 'bubble' : 'text'} />
+  const reply = words && <Reply text={m.text} stage={stage} conversationId={m.conversationId} from={m.id} folder={folder} className="text" />
   const edited = live ? NONE : changed
   const work = session && run ? workLine(t, run, tools, files.length) : null
   const targets = [...new Set(sent.map((q) => q.workItemId))]

@@ -5,8 +5,6 @@
   "engine.claude_code": "Claude Code",
   "engine.claude_code.short": "Claude",
   "engine.codex.cli": "Codex CLI",
-  "engine.codex.ini": "Cx",
-  "engine.claude_code.ini": "CC",
   "onb.steps": "设置步骤",
   "onb.step.welcome": "欢迎",
   "onb.step.engines": "连接智能体",

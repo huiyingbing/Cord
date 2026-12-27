@@ -6,6 +6,7 @@ import { call } from '../lib/api.js'
 import { explain } from '../lib/errors.js'
 import { mainWindow, percentUsed } from '../lib/quota.js'
 import { ENGINES, tildePath, useStore, useT } from '../lib/store.js'
+import { AgentLogo } from './AgentLogo.js'
 import { FolderIcon } from './icons.js'
 
 type Step = 'welcome' | 'engines' | 'folder'
@@ -146,7 +147,7 @@ function EngineCard({ engine, last }: { engine: EngineId; last: boolean }) {
   return (
     <div className="engine-card">
       <div className="top">
-        <span className="engine-logo">{t(isCodex ? 'engine.codex.ini' : 'engine.claude_code.ini')}</span>
+        <AgentLogo engine={engine} className="engine-logo" />
         <div className="names">
           <b>{t(isCodex ? 'engine.codex.cli' : 'engine.claude_code')}</b>
           <span>{t(k('desc'))}</span>

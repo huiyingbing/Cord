@@ -1,4 +1,3 @@
-import type { EngineId } from '../../../../contracts/engine.js'
 import type { WorkItemStatus } from '../../../../contracts/status.js'
 import type { Activity } from '../../../../contracts/workspace.js'
 import { engineName, type T } from './store.js'
@@ -10,8 +9,6 @@ export const STATUS_TONE: Record<WorkItemStatus, { bg: string; fg: string }> = {
   in_progress: { bg: 'var(--progress-bg)', fg: 'var(--progress)' },
   done: { bg: 'var(--ok-bg)', fg: 'var(--ok)' }
 }
-
-export const engineInitials = (t: T, engine: EngineId): string => t(engine === 'codex' ? 'engine.codex.ini' : 'engine.claude_code.ini')
 
 export function actorName(t: T, actor: Activity['actor']): string {
   if (actor === 'user') return t('left.you')

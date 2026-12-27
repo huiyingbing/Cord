@@ -7,11 +7,12 @@ import { call } from '../lib/api.js'
 import { whenLabel } from '../lib/dates.js'
 import { isEscape } from '../lib/dismiss.js'
 import { explain } from '../lib/errors.js'
-import { actorName, engineInitials, STATUS_TONE, STATUSES } from '../lib/labels.js'
+import { actorName, STATUS_TONE, STATUSES } from '../lib/labels.js'
 import { share } from '../lib/live.js'
 import { feedRows, recordRows, type RecordView } from '../lib/order.js'
 import { openItem, useChanges, useStore, useT } from '../lib/store.js'
 import { keepAdded } from '../lib/text.js'
+import { AgentLogo } from './AgentLogo.js'
 import { OnceButton } from './OnceButton.js'
 import { UserFace } from './UserFace.js'
 
@@ -229,10 +230,9 @@ function FeedRow({ item, latest, onError }: { item: WorkItem; latest: Progress |
 }
 
 function Avatar({ actor }: { actor: Activity['actor'] }) {
-  const t = useT()
   if (actor === 'assistant') return <img className="av" src={markUrl} alt="" />
   if (actor === 'user') return <span className="av you" aria-hidden="true"><UserFace small /></span>
-  return <span className="av eng" aria-hidden="true">{engineInitials(t, actor)}</span>
+  return <AgentLogo engine={actor} className="face-agent small" />
 }
 
 function RecordRow({ row, items }: { row: RecordView; items: WorkItem[] }) {
