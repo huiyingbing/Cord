@@ -5,7 +5,7 @@ import markUrl from '../assets/cord-mark.svg'
 import { call } from '../lib/api.js'
 import { explain } from '../lib/errors.js'
 import { mainWindow, percentUsed } from '../lib/quota.js'
-import { ENGINES, useStore, useT } from '../lib/store.js'
+import { ENGINES, tildePath, useStore, useT } from '../lib/store.js'
 import { FolderIcon } from './icons.js'
 
 type Step = 'welcome' | 'engines' | 'folder'
@@ -65,7 +65,7 @@ function Welcome({ busy, error, onStart }: { busy: boolean; error: string | null
   return (
     <section className="onb-card">
       <img src={markUrl} alt={t('onb.logoAlt')} />
-      <h1 className="big">{t('onb.welcome.title')}</h1>
+      <h1>{t('onb.welcome.title')}</h1>
       <p>{t('onb.welcome.p1')}</p>
       <p>{t('onb.welcome.p2')}</p>
       <button className="btn-onb h-primary" disabled={busy} onClick={onStart}>
@@ -84,8 +84,8 @@ export function EnginesStep({ onNext, nextLabel }: { onNext(): void; nextLabel?:
   return (
     <section className="engines-sec">
       <div className="head">
-        <h1 className="mid">{t('onb.engines.title')}</h1>
-        <p className="lead">{t('onb.engines.sub')}</p>
+        <h1>{t('onb.engines.title')}</h1>
+        <p>{t('onb.engines.sub')}</p>
       </div>
       {ENGINES.map((engine, i) => (
         <EngineCard key={engine} engine={engine} last={i === ENGINES.length - 1} />
@@ -205,16 +205,11 @@ function FolderStep({ onBack }: { onBack(): void }) {
   const set = useStore((s) => s.set)
   const openAssistant = useStore((s) => s.openAssistant)
 
-  const [home, setHome] = useState<string | null>(null)
-
   useEffect(() => {
-    void call('onboarding.suggestedFolder', undefined).then((s) => {
-      setHome(s.home)
-      setFolder((cur) => cur ?? s.path)
-    }, (e: unknown) => setError(explain(t, e)))
+    void call('onboarding.suggestedFolder', undefined).then((path) => setFolder((cur) => cur ?? path), (e: unknown) => setError(explain(t, e)))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
-  const shown = folder && home && folder.startsWith(home + '/') ? '~' + folder.slice(home.length) : folder
+  const home = useStore((s) => s.home)
 
   async function enter() {
     if (!folder) return
@@ -229,11 +224,11 @@ function FolderStep({ onBack }: { onBack(): void }) {
 
   return (
     <section className="onb-card folder">
-      <h1 className="mid">{t('onb.folder.title')}</h1>
-      <p className="onb-folder-p">{t('onb.folder.p')}</p>
+      <h1>{t('onb.folder.title')}</h1>
+      <p>{t('onb.folder.p')}</p>
       <div className="folder-box">
         <FolderIcon />
-        <span className={`path ${folder ? 'set' : ''}`}>{shown ?? t('onb.folder.none')}</span>
+        <span className={`path ${folder ? 'set' : ''}`}>{folder ? tildePath(home, folder) : t('onb.folder.none')}</span>
         <button className="h-white" onClick={() => void call('onboarding.pickFolder', undefined).then((p) => p && setFolder(p), (e: unknown) => setError(explain(t, e)))}>
           {t('onb.folder.pick')}
         </button>

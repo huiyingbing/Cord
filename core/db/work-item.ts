@@ -3,12 +3,13 @@ import type { CoreChange, CoreDeps } from '../../contracts/core.js'
 import type { Translate } from '../../contracts/i18n.js'
 import { WorkItemStatus } from '../../contracts/status.js'
 import type { UsageEntry } from '../../contracts/usage.js'
-import { WorkItemPatch, type Activity, type WorkItem } from '../../contracts/workspace.js'
+import { WorkItemPatch, type WorkItem } from '../../contracts/workspace.js'
 import { changedFields, insertUsage } from '../data/usage.js'
 import { ensureItemSession, syncItemSession } from './conversations.js'
-import { toConfig, validateConfig } from './plan-config.js'
+import { insertActivity, insertNote } from './entries.js'
+import { dependenciesChanged, toConfig, validateConfig } from './plan-config.js'
 import { getWorkModelContext, workItemEffort } from './settings.js'
-import { getWorkspace } from './workspace-data.js'
+import { getWorkspace, workspaceOf } from './workspace-data.js'
 
 export function shortDate(value: string, t: Translate) {
   const day = new Date(value)
@@ -34,7 +35,7 @@ function describeEdit(before: WorkItem, after: WorkItem, titles: Map<string, str
   }
   if (before.start !== after.start) edits.push(t('edit.start', { from: date(before.start), to: date(after.start) }))
   if (before.due !== after.due) edits.push(t('edit.due', { from: date(before.due), to: date(after.due) }))
-  if (before.dependsOn.length !== after.dependsOn.length || before.dependsOn.some((id, i) => id !== after.dependsOn[i])) {
+  if (dependenciesChanged(before.dependsOn, after.dependsOn)) {
     const to = after.dependsOn.length
       ? after.dependsOn.map(id => titles.get(id)).join(t('cfg.listSep'))
       : t('edit.noDeps')
@@ -44,21 +45,8 @@ function describeEdit(before: WorkItem, after: WorkItem, titles: Map<string, str
 }
 
 function loadItem(db: Database.Database, id: string) {
-  const workspaceId = db.prepare('SELECT workspaceId FROM work_item WHERE id = ?').pluck().get(id) as string | undefined
-  if (!workspaceId) throw new Error('CORE_WORK_ITEM_NOT_FOUND')
-  const view = getWorkspace(db, workspaceId)
+  const view = getWorkspace(db, workspaceOf(db, id))
   return { view, before: view.items.find(item => item.id === id)! }
-}
-
-export function recordItemActivity(
-  db: Database.Database, deps: CoreDeps, item: Pick<WorkItem, 'id' | 'workspaceId'>,
-  actor: Activity['actor'], text: string, now: number
-): CoreChange {
-  const id = deps.newId()
-  db.prepare(`
-    INSERT INTO activity (id, workspaceId, workItemId, actor, text, createdAt) VALUES (?, ?, ?, ?, ?, ?)
-  `).run(id, item.workspaceId, item.id, actor, text, now)
-  return { entity: 'activity', id }
 }
 
 export function setWorkItemStatus(
@@ -70,7 +58,7 @@ export function setWorkItemStatus(
   db.prepare('UPDATE work_item SET status = ? WHERE id = ?').run(status, id)
   const text = deps.t('activity.statusChanged', { title: before.title, status: deps.t(`status.${status}`) })
   const now = deps.now()
-  changes.push({ entity: 'work_item', id }, recordItemActivity(db, deps, before, 'user', text, now))
+  changes.push({ entity: 'work_item', id }, insertActivity(db, deps, before, 'user', text, now))
   changes.push(insertUsage(db, deps, now, {
     event: 'work_item_status_changed', from: before.status, to: status, entry: entry ?? null
   }, before.workspaceId, id))
@@ -114,12 +102,9 @@ export function editWorkItem(
   const now = deps.now()
   const summary = edits.join(deps.t('activity.separator'))
   const text = deps.t('activity.workItemEdited', { title: after.title, changes: summary })
-  const activity = recordItemActivity(db, deps, after, 'user', text, now)
-  const noteId = deps.newId()
-  db.prepare(`
-    INSERT INTO message (id, conversationId, author, kind, text, createdAt) VALUES (?, ?, 'note', 'event', ?, ?)
-  `).run(noteId, conversationId, deps.t('session.workItemEdited', { changes: summary }), now)
-  changes.push({ entity: 'work_item', id }, activity, { entity: 'message', id: noteId }, { entity: 'plan', id: null })
+  const activity = insertActivity(db, deps, after, 'user', text, now)
+  const note = insertNote(db, deps, conversationId, deps.t('session.workItemEdited', { changes: summary }), now)
+  changes.push({ entity: 'work_item', id }, activity, note, { entity: 'plan', id: null })
   changes.push(insertUsage(db, deps, now, {
     event: 'work_item_edited', fields: changedFields(before, after), entry: entry ?? null
   }, before.workspaceId, id))
@@ -144,11 +129,7 @@ export function changeDueDate(
   const note = date ? t('session.dueChanged', { who, date }) : t('session.dueCleared', { who })
   db.prepare('UPDATE work_item SET due = ? WHERE id = ?').run(due, id)
   const conversationId = ensureItemSession(db, deps, id, changes)
-  const noteId = deps.newId()
-  db.prepare(`
-    INSERT INTO message (id, conversationId, author, kind, text, createdAt) VALUES (?, ?, 'note', 'event', ?, ?)
-  `).run(noteId, conversationId, note, now)
-  changes.push({ entity: 'work_item', id }, recordItemActivity(db, deps, before, actor, activity, now),
-    { entity: 'message', id: noteId })
+  const message = insertNote(db, deps, conversationId, note, now)
+  changes.push({ entity: 'work_item', id }, insertActivity(db, deps, before, actor, activity, now), message)
   return { changed: true }
 }

@@ -1,10 +1,12 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { type BackupInfo, type RestoreResult } from '../../../../contracts/backup.js'
+import type { BackupInfo } from '../../../../contracts/backup.js'
 import type { UsageEvent, UsageRecord } from '../../../../contracts/usage.js'
 import { call } from '../lib/api.js'
+import { whenLabel } from '../lib/dates.js'
 import { explain } from '../lib/errors.js'
-import { engineName, tildePath, useStore, useT, type T } from '../lib/store.js'
-import { sizeLabel, whenLabel } from './SessionPane.js'
+import { sizeLabel } from '../lib/labels.js'
+import { engineName, tildePath, useChanges, useStore, useT, type T } from '../lib/store.js'
+import { OnceButton } from './OnceButton.js'
 
 const USAGE_SHOWN = 100
 
@@ -12,7 +14,6 @@ export function DataPage() {
   const t = useT()
   const home = useStore((s) => s.home)
   const restored = useStore((s) => s.restored)
-  const tick = useStore((s) => s.tick)
   const [info, setInfo] = useState<{ path: string; size: number } | null>(null)
   const [exported, setExported] = useState<string[] | null>(null)
   const [busy, setBusy] = useState(false)
@@ -63,7 +64,7 @@ export function DataPage() {
         <h2>{t('set.local')}</h2>
         <div className="para">{t('set.local.note')}</div>
       </div>
-      <Usage tick={tick} />
+      <Usage />
     </>
   )
 }
@@ -87,8 +88,9 @@ async function restoreFrom(backup: BackupInfo): Promise<void> {
   await useStore.getState().reload(result)
 }
 
-function Usage({ tick }: { tick: number }) {
+function Usage() {
   const t = useT()
+  const changed = useChanges('usage')
   const [open, setOpen] = useState(false)
   const [rows, setRows] = useState<UsageRecord[] | null>(null)
   const [exported, setExported] = useState(false)
@@ -105,11 +107,11 @@ function Usage({ tick }: { tick: number }) {
       live = false
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, tick])
+  }, [open, changed])
 
   const act = (action: () => Promise<void>) => {
     setError(null)
-    action().catch((e: unknown) => setError(explain(t, e)))
+    return action().catch((e: unknown) => setError(explain(t, e)))
   }
   return (
     <div className="set-card slim">
@@ -117,9 +119,9 @@ function Usage({ tick }: { tick: number }) {
         <button className="btn-data h-white" aria-expanded={open} onClick={() => setOpen(!open)}>
           {t(open ? 'usage.hide' : 'usage.show')}
         </button>
-        <button
+        <OnceButton
           className="btn-data h-white"
-          onClick={() =>
+          go={() =>
             act(async () => {
               await call('usage.export', undefined)
               setExported(true)
@@ -127,10 +129,10 @@ function Usage({ tick }: { tick: number }) {
           }
         >
           {t(exported ? 'data.exported' : 'usage.export')}
-        </button>
-        <button
+        </OnceButton>
+        <OnceButton
           className="btn-data h-white"
-          onClick={() =>
+          go={() =>
             act(async () => {
               await call('usage.clear', undefined)
               setRows([])
@@ -140,7 +142,7 @@ function Usage({ tick }: { tick: number }) {
           }
         >
           {t('usage.clear')}
-        </button>
+        </OnceButton>
       </Row>
       {open && rows && (
         <div className="usage-rows">

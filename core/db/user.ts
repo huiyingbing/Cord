@@ -2,6 +2,7 @@ import type Database from 'better-sqlite3'
 import type { CoreApi, CoreChange, CoreDeps } from '../../contracts/core.js'
 import type { EngineId } from '../../contracts/engine.js'
 import type { UserMemory } from '../../contracts/workspace.js'
+import { authorNames, recordDate } from '../data/signatures.js'
 
 type UserApi = Pick<CoreApi, 'getCustomInstructions' | 'setCustomInstructions' | 'getMemory' | 'setMemory'>
 
@@ -31,10 +32,7 @@ export function createUserStore(db: Database.Database, deps: CoreDeps, notify: (
 
   function remember(text: string, author: 'assistant' | EngineId) {
     const now = deps.now()
-    const local = new Date(now)
-    const date = `${local.getMonth() + 1}/${local.getDate()}`
-    const who = { assistant: 'Assistant', codex: 'Codex', claude_code: 'Claude Code' }[author]
-    const signature = deps.t('memory.signature', { who, date })
+    const signature = deps.t('memory.signature', { who: authorNames[author], date: recordDate(now) })
     db.prepare(`
       UPDATE user_memory SET text = text || CASE WHEN text = '' THEN '' ELSE char(10) END || ?,
         updatedAt = ? WHERE singleton = 1

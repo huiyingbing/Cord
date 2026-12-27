@@ -3,12 +3,14 @@
 import { z } from 'zod'
 import { BackupInfo, RestoreResult } from '../../contracts/backup.js'
 import { AppSettings, Conversation, ConversationConfig, ConversationView, FileRef, Message, Run, UserAvatar, WorkDefaultPatch } from '../../contracts/conversation.js'
-import { EngineCapabilities, EngineId, QuotaWindow } from '../../contracts/engine.js'
+import { ChangeLines, EngineCapabilities, EngineId, QuotaWindow } from '../../contracts/engine.js'
 import { UiLanguage } from '../../contracts/i18n.js'
+import type { CoreChange } from '../../contracts/core.js'
 import { SearchResult } from '../../contracts/search.js'
 import { WorkItemStatus } from '../../contracts/status.js'
 import { EditEntry, ExportResult, StatusEntry, UsageRecord } from '../../contracts/usage.js'
-import { Activity, Artifact, MovePlace, OverviewReminder, Plan, PlanConfig, Progress, Reminder, WorkItem, WorkItemPatch, WorkspaceRecord, WorkspaceView } from '../../contracts/workspace.js'
+import { Activity, Artifact, ItemActivity, MovePlace, OverviewReminder, Plan, PlanConfig, Progress, Reminder, WorkItem, WorkItemPatch, WorkspaceRecord, WorkspaceView } from '../../contracts/workspace.js'
+import { INSTRUCTIONS_MAX, SEARCH_MAX, USER_NAME_MAX } from './limits.js'
 
 export const EngineState = z.object({
   engine: EngineId,
@@ -19,9 +21,6 @@ export const EngineState = z.object({
   loginWaiting: z.boolean()
 })
 export type EngineState = z.infer<typeof EngineState>
-
-export const EngineQuota = z.object({ engine: EngineId, windows: z.array(QuotaWindow).nullable() })
-export type EngineQuota = z.infer<typeof EngineQuota>
 
 export const UpdateResult = z.object({ version: z.string(), notes: z.object({ zh: z.string(), en: z.string() }) }).nullable()
 export type UpdateResult = z.infer<typeof UpdateResult>
@@ -39,7 +38,7 @@ const Id = z.string().min(1)
 export const ipcMethods = {
   'app.getInfo': {
     input: z.undefined(),
-    output: z.object({ version: z.string(), language: z.enum(UiLanguage), home: z.string(), panes: PanePrefs.optional(), folded: FoldedPrefs, modelNames: ModelNames, dataError: z.enum(['unreadable', 'too_new']).nullable() })
+    output: z.object({ version: z.string(), language: z.enum(UiLanguage), home: z.string(), panes: PanePrefs.optional(), folded: FoldedPrefs, modelNames: ModelNames, fullScreen: z.boolean(), dataError: z.enum(['unreadable', 'too_new']).nullable() })
   },
   'app.setLanguage': { input: z.object({ language: z.enum(UiLanguage) }), output: z.undefined() },
   'app.setPanes': { input: PanePrefs, output: z.undefined() },
@@ -58,15 +57,15 @@ export const ipcMethods = {
   'usage.export': { input: z.undefined(), output: z.string() },
   'usage.clear': { input: z.undefined(), output: z.undefined() },
   'settings.get': { input: z.undefined(), output: AppSettings },
-  'settings.setUserName': { input: z.object({ name: z.string().max(100) }), output: AppSettings },
+  'settings.setUserName': { input: z.object({ name: z.string().max(USER_NAME_MAX) }), output: AppSettings },
   'settings.setAvatar': { input: z.object({ avatar: UserAvatar.nullable() }), output: AppSettings },
   'settings.setWorkDefault': { input: z.object({ engine: EngineId, patch: WorkDefaultPatch }), output: AppSettings },
-  'onboarding.suggestedFolder': { input: z.undefined(), output: z.object({ path: z.string(), home: z.string() }) },
+  'onboarding.suggestedFolder': { input: z.undefined(), output: z.string() },
   'onboarding.pickFolder': { input: z.undefined(), output: z.string().nullable() },
   'onboarding.complete': { input: z.object({ defaultFolder: z.string().min(1) }), output: AppSettings },
 
   'engines.detect': { input: z.undefined(), output: z.array(EngineState) },
-  'engines.quota': { input: z.undefined(), output: z.array(EngineQuota) },
+  'engines.quota': { input: z.object({ engine: EngineId }), output: z.array(QuotaWindow).nullable() },
   'engines.capabilities': { input: z.object({ engine: EngineId }), output: EngineCapabilities.nullable() },
   'engines.login': { input: z.object({ engine: EngineId }), output: z.undefined() },
   'engines.cancelLogin': { input: z.object({ engine: EngineId }), output: z.undefined() },
@@ -79,21 +78,22 @@ export const ipcMethods = {
   },
   'message.send': { input: z.object({ conversationId: Id, text: z.string().min(1).max(200_000), refs: z.array(FileRef).max(200).optional() }), output: Message },
   'message.openFile': { input: z.object({ conversationId: Id, messageId: Id, file: z.number().int().nonnegative() }), output: z.undefined() },
+  'message.openLink': { input: z.object({ conversationId: Id, from: Id, url: z.string().min(1).max(20_000) }), output: z.undefined() },
   'message.withdraw': { input: z.object({ messageId: Id }), output: z.boolean() },
   'run.stop': { input: z.object({ conversationId: Id }), output: z.undefined() },
   'run.retry': { input: z.object({ runId: Id }), output: Run },
+  'run.fileChange': { input: z.object({ runId: Id, path: z.string().min(1) }), output: ChangeLines.nullable() },
   'approval.respond': {
     input: z.object({ runId: Id, requestId: Id, decision: z.enum(['approve', 'deny']) }),
     output: z.undefined()
   },
 
   'instructions.get': { input: z.undefined(), output: z.string() },
-  'instructions.set': { input: z.object({ text: z.string().max(1500) }), output: z.undefined() },
+  'instructions.set': { input: z.object({ text: z.string().max(INSTRUCTIONS_MAX) }), output: z.undefined() },
   'memory.get': { input: z.undefined(), output: z.string() },
-  'memory.set': { input: z.object({ text: z.string().max(200_000) }), output: z.undefined() },
+  'memory.set': { input: z.object({ text: z.string() }), output: z.undefined() },
 
   'workspace.list': { input: z.undefined(), output: z.array(WorkspaceView) },
-  'workspace.get': { input: z.object({ workspaceId: Id }), output: WorkspaceView },
   'plan.saveDraft': { input: z.object({ planId: Id, draft: PlanConfig }), output: Plan },
   'plan.apply': { input: z.object({ planId: Id, config: PlanConfig }), output: WorkspaceView },
   'workspace.create': { input: z.object({ config: PlanConfig }), output: WorkspaceView },
@@ -104,7 +104,6 @@ export const ipcMethods = {
   'workItem.move': { input: z.object({ workItemId: Id, targetId: Id, place: MovePlace }), output: z.undefined() },
   'workspace.setHidden': { input: z.object({ workspaceId: Id, hidden: z.boolean() }), output: z.undefined() },
   'workspace.delete': { input: z.object({ workspaceId: Id }), output: z.undefined() },
-  'workspace.activity': { input: z.object({ workspaceId: Id }), output: z.array(Activity) },
 
   'workspace.records': {
     input: z.object({ workspaceId: Id }),
@@ -113,15 +112,17 @@ export const ipcMethods = {
   'workspace.reminder': { input: z.object({ workspaceId: Id }), output: OverviewReminder },
   'workspace.deliver': { input: z.object({ workspaceId: Id }), output: WorkspaceView },
   'reminder.acted': { input: z.object({ reminderId: Id }), output: Reminder },
-  'search.query': { input: z.object({ query: z.string().max(200) }), output: SearchResult },
-  'progress.write': { input: z.object({ workItemId: Id, text: z.string().min(1).max(20_000) }), output: Progress },
+  'search.query': { input: z.object({ query: z.string().max(SEARCH_MAX) }), output: SearchResult },
+  'progress.write': { input: z.object({ workItemId: Id, text: z.string().min(1) }), output: Progress },
   'workItem.setStatus': { input: z.object({ workItemId: Id, status: WorkItemStatus, entry: StatusEntry }), output: WorkItem },
   'record.get': { input: z.object({ workspaceId: Id }), output: WorkspaceRecord },
-  'record.set': { input: z.object({ workspaceId: Id, text: z.string().max(200_000) }), output: WorkspaceRecord },
+  'record.set': { input: z.object({ workspaceId: Id, text: z.string() }), output: WorkspaceRecord },
 
+  'workItem.activity': { input: z.undefined(), output: z.array(ItemActivity) },
   'workItem.enter': { input: z.object({ workItemId: Id }), output: Conversation },
   'workItem.update': { input: z.object({ workItemId: Id, patch: WorkItemPatch, entry: EditEntry }), output: WorkItem },
   'artifact.list': { input: z.object({ workItemId: Id }), output: z.array(z.object({ artifact: Artifact, size: z.number().nullable() })) },
+  'artifact.names': { input: z.object({ workspaceId: Id }), output: z.record(z.string(), z.array(z.string())) },
   'artifact.open': { input: z.object({ workItemId: Id, artifactId: Id }), output: z.undefined() },
   'artifact.reveal': { input: z.object({ workItemId: Id, artifactId: Id }), output: z.undefined() },
   'workspace.files': {
@@ -136,9 +137,10 @@ export type IpcInput<M extends IpcMethodName> = z.infer<IpcMethods[M]['input']>
 export type IpcOutput<M extends IpcMethodName> = z.infer<IpcMethods[M]['output']>
 
 export type CordEvent =
-  | { type: 'core'; entity: string; id: string | null }
+  | ({ type: 'core' } & CoreChange)
   | { type: 'login'; engine: EngineId; ok: boolean }
   | { type: 'engines' }
+  | { type: 'fullScreen'; on: boolean }
 
 export interface CordBridge {
   invoke<M extends IpcMethodName>(method: M, input: IpcInput<M>): Promise<IpcOutput<M>>

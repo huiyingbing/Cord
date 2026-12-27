@@ -8,9 +8,11 @@ import { assistantHandoff, messagePrompt, firstHandoff, firstPrompt, introduce, 
 import { artifactPath } from '../mcp/artifact.js'
 import { getWorkspaceRecord } from './workspace-record.js'
 import { assistantId, ensureItemSession, getConversation, saveItemMode } from './conversations.js'
+import { insertAssistantMessage } from './entries.js'
 import { getDefaultFolder, getWorkModelContext } from './settings.js'
 import { getCustomInstructions, getMemory } from './user.js'
-import { getWorkspace, getWorkItemFolder, readWorkspaces } from './workspace-data.js'
+import { prepareLatestProgress } from './work-results.js'
+import { getWorkspace, getWorkItemFolder, readWorkspaces, workspaceOf } from './workspace-data.js'
 
 const fileRefs = FileRef.array()
 
@@ -33,6 +35,7 @@ export type Outcome =
   | { status: 'failed'; errorKind: EngineErrorKind }
 
 export function createRunStore(db: Database.Database, deps: CoreDeps) {
+  const latestProgress = prepareLatestProgress(db)
   const active = db.prepare(`
     SELECT 1 FROM run WHERE conversationId = ? AND status IN ('running', 'stopping')
   `)
@@ -136,18 +139,13 @@ export function createRunStore(db: Database.Database, deps: CoreDeps) {
     }
   }
 
-  function workspaceOf(workItemId: string | null) {
-    if (workItemId === null) return null
-    return db.prepare('SELECT workspaceId FROM work_item WHERE id = ?').pluck().get(workItemId) as string
-  }
-
   const enter = db.transaction((workItemId: string) => {
     const changes: CoreChange[] = []
     const id = ensureItemSession(db, deps, workItemId, changes)
     const conversation = getConversation(db, id)
     const now = deps.now()
     const intro = introduce(db, deps, workItemId, id, changes, now)
-    const workspaceId = workspaceOf(workItemId)
+    const workspaceId = workspaceOf(db, workItemId)
     changes.push(insertUsage(db, deps, now, {
       event: 'session_opened', first: !!intro, introduced: !!intro, upstream: intro?.upstream ?? false
     }, workspaceId, workItemId))
@@ -249,11 +247,7 @@ export function createRunStore(db: Database.Database, deps: CoreDeps) {
     if (previous?.engine === run.engine && previous.errorKind === 'not_logged_in') return null
     const title = db.prepare('SELECT title FROM work_item WHERE id = ?').pluck().get(workItemId) as string
     const text = deps.t('assistant.signedOut', { engine: deps.t(`engine.${run.engine}`), title })
-    const id = deps.newId()
-    db.prepare(`
-      INSERT INTO message (id, conversationId, author, text, createdAt, signedOut) VALUES (?, ?, 'assistant', ?, ?, ?)
-    `).run(id, main, text, now, run.engine)
-    return { entity: 'message', id }
+    return insertAssistantMessage(db, deps, main, text, now, run.engine)
   }
 
   const finish = db.transaction((dispatch: Dispatch, outcome: Outcome, autoRetry: boolean) => {
@@ -262,8 +256,11 @@ export function createRunStore(db: Database.Database, deps: CoreDeps) {
     const errorKind = outcome.status === 'failed' ? outcome.errorKind : null
     const endedAt = deps.now()
     const finished: Run = { ...run, status: outcome.status, errorKind, endedAt }
-    db.prepare('UPDATE run SET status = ?, errorKind = ?, endedAt = ? WHERE id = ?')
-      .run(finished.status, errorKind, finished.endedAt, id)
+    db.prepare(`
+      UPDATE run SET status = @status, errorKind = @errorKind, endedAt = @endedAt,
+        steps = CASE WHEN @status = 'completed' THEN '[]' ELSE steps END
+      WHERE id = @id
+    `).run(finished)
     clearApprovals.run(id)
     let next: Dispatch | null = null
     if (autoRetry) {
@@ -275,7 +272,7 @@ export function createRunStore(db: Database.Database, deps: CoreDeps) {
     }
     const usage = errorKind === null ? null : insertUsage(db, deps, endedAt, {
       event: 'engine_error', engine: run.engine, kind: errorKind, interrupted: !autoRetry
-    }, workspaceOf(dispatch.workItemId), dispatch.workItemId)
+    }, dispatch.workItemId === null ? null : workspaceOf(db, dispatch.workItemId), dispatch.workItemId)
     const notice = errorKind === 'not_logged_in' && dispatch.workItemId !== null
       ? reportSignedOut(run, dispatch.workItemId, endedAt) : null
     return { finished, next, usage, notice }
@@ -300,17 +297,15 @@ export function createRunStore(db: Database.Database, deps: CoreDeps) {
           AND seq <= (SELECT seq FROM message WHERE id = ?)
           AND (author = 'agent' OR delivery = 'sent') ORDER BY seq DESC LIMIT 10
       `).all(run.conversationId, run.replyMessageId).reverse()
-      const currentProgress = db.prepare<[string], { text: string }>(
-        'SELECT text FROM progress WHERE workItemId = ? ORDER BY seq DESC LIMIT 1'
-      ).get(workItemId)
+      const progress = latestProgress.get(workItemId)
+      const currentProgress = progress && { text: progress.text }
       const { config } = getConversation(db, assistantId(db) ?? run.conversationId)
       return { customInstructions: getCustomInstructions(db), memory: '', config, messages, currentProgress }
     }),
     context: db.transaction((workItemId: string | null) => {
       const user = userContext()
       if (workItemId !== null) {
-        const workspaceId = workspaceOf(workItemId)
-        if (workspaceId == null) throw new Error('CORE_WORK_ITEM_NOT_FOUND')
+        const workspaceId = workspaceOf(db, workItemId)
         const view = getWorkspace(db, workspaceId)
         const workspaceRecord = getWorkspaceRecord(db, workspaceId).text
         return { ...user, item: { workspaceId, workItemId, view }, folders: [view.workspace.folder], workspaceRecord }
@@ -355,7 +350,9 @@ export function createRunStore(db: Database.Database, deps: CoreDeps) {
     stopping: stopping.immediate,
     recover: recover.immediate,
     withdraw(messageId: string) {
-      return db.prepare("DELETE FROM message WHERE id = ? AND delivery = 'queued'").run(messageId).changes === 1
+      return db.prepare<[string], { conversationId: string }>(
+        "DELETE FROM message WHERE id = ? AND delivery = 'queued' RETURNING conversationId"
+      ).get(messageId)
     }
   }
 }

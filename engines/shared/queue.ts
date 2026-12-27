@@ -2,6 +2,8 @@ export class AsyncQueue<T> implements AsyncIterable<T> {
   private items: T[] = []
   private ended = false
   private wake: (() => void) | null = null
+  private settle!: () => void
+  readonly whenEnded = new Promise<void>((resolve) => (this.settle = resolve))
 
   push(item: T): void {
     if (this.ended) return
@@ -12,6 +14,7 @@ export class AsyncQueue<T> implements AsyncIterable<T> {
   end(): void {
     this.ended = true
     this.wake?.()
+    this.settle()
   }
 
   get isEnded(): boolean {

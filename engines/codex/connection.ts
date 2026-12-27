@@ -14,20 +14,34 @@ export function codexConfig(): string[] {
   ]
 }
 
+const QUICK = new Set(['initialize', 'account/read', 'config/read', 'account/rateLimits/read', 'model/list'])
+
+export class NoReply extends Error {}
+
+export interface CodexConnectionOptions {
+  version: string
+  replyLimitMs: number
+  inUse(): boolean
+}
+
 export class CodexConnection {
   private readonly p: JsonlProcess
   private next = 0
-  private readonly waiting = new Map<number, { resolve: (v: Json) => void; reject: (e: Error) => void; method: string }>()
+  private readonly waiting = new Map<number, { resolve: (v: Json) => void; reject: (e: Error) => void; method: string; timer: ReturnType<typeof setTimeout> | undefined }>()
   private readonly notificationListeners = new Set<(method: string, params: Json) => void>()
   private readonly requestListeners = new Set<(id: number | string, method: string, params: Json) => boolean>()
   private readonly exitListeners = new Set<(detail: string) => void>()
+  private closing: Promise<void> | null = null
   readonly ready: Promise<void>
+  readonly path: string | undefined
   alive = true
 
-  constructor(file: string, cwd: string, private readonly pids: PidRegistry) {
+  constructor(file: string, cwd: string, pids: PidRegistry, private readonly options: CodexConnectionOptions) {
+    const env = cleanEnv()
+    this.path = env.PATH
     this.p = spawnJsonl(file, ['app-server', '--stdio', ...codexConfig().flatMap((c) => ['-c', c])], {
       cwd,
-      env: cleanEnv(),
+      env,
       onMessage: (m) => this.take(m as Json)
     })
     pids.add(this.p.pid, 'codex')
@@ -35,12 +49,15 @@ export class CodexConnection {
       this.alive = false
       pids.remove(this.p.pid)
       const detail = `codex app-server exited ${String(code)} ${stderr.slice(-600)}`
-      for (const w of this.waiting.values()) w.reject(new Error(`${w.method}: ${detail}`))
+      for (const w of this.waiting.values()) {
+        clearTimeout(w.timer)
+        w.reject(new Error(`${w.method}: ${detail}`))
+      }
       this.waiting.clear()
       for (const l of this.exitListeners) l(detail)
     })
     this.ready = this.request('initialize', {
-      clientInfo: { name: 'cord', title: 'Cord', version: '0.1.0' },
+      clientInfo: { name: 'cord', title: 'Cord', version: options.version },
     }).then(() => this.p.write({ method: 'initialized' }))
   }
 
@@ -58,6 +75,7 @@ export class CodexConnection {
       const w = this.waiting.get(id as number)
       if (!w) return
       this.waiting.delete(id as number)
+      clearTimeout(w.timer)
       const error = m.error as { message?: string } | undefined
       if (error) w.reject(new Error(`${w.method}: ${error.message ?? 'error'}`))
       else w.resolve((m.result ?? {}) as Json)
@@ -70,9 +88,21 @@ export class CodexConnection {
     if (!this.alive) return Promise.reject(new Error(`${method}: codex app-server is not running`))
     return new Promise((resolve, reject) => {
       const id = ++this.next
-      this.waiting.set(id, { resolve, reject, method })
+      const timer = QUICK.has(method) ? setTimeout(() => this.giveUp(id), this.options.replyLimitMs) : undefined
+      this.waiting.set(id, { resolve, reject, method, timer })
       this.p.write({ id, method, params })
     })
+  }
+
+  private giveUp(id: number): void {
+    const w = this.waiting.get(id)
+    this.waiting.delete(id)
+    w?.reject(new NoReply(`${w.method}: no reply from codex app-server`))
+    if (!this.options.inUse()) void this.close()
+  }
+
+  get idle(): boolean {
+    return this.waiting.size === 0
   }
 
   respond(id: number | string, result: Json): void {
@@ -98,10 +128,12 @@ export class CodexConnection {
     return () => this.exitListeners.delete(l)
   }
 
-  async close(): Promise<void> {
-    if (!this.alive) return
-    this.p.endInput()
-    this.p.proc.kill('SIGTERM')
-    await terminate(this.p, 2000)
+  close(): Promise<void> {
+    this.alive = false
+    return (this.closing ??= (async () => {
+      this.p.endInput()
+      this.p.proc.kill('SIGTERM')
+      await terminate(this.p, 2000)
+    })())
   }
 }

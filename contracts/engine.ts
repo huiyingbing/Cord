@@ -72,12 +72,37 @@ export const EngineInput = z.object({
 })
 export type EngineInput = z.infer<typeof EngineInput>
 
+export const MAX_CHANGE_LINES = 2000
+
+export const ChangeLines = z.object({
+  lines: z.array(z.string().min(1)),
+  omitted: z.number().int().nonnegative()
+})
+export type ChangeLines = z.infer<typeof ChangeLines>
+
+export const FileChange = ChangeLines.extend({
+  path: z.string().min(1),
+  from: z.string().min(1).nullable(),
+  kind: z.enum(['edit', 'add', 'delete']),
+  added: z.number().int().nonnegative(),
+  removed: z.number().int().nonnegative()
+})
+export type FileChange = z.infer<typeof FileChange>
+
+export const Step = z.object({
+  text: z.string().min(1),
+  status: z.enum(['pending', 'in_progress', 'done'])
+})
+export type Step = z.infer<typeof Step>
+
 export const ApprovalRequest = z.object({
   requestId: z.string().min(1),
   kind: z.enum(['file_change', 'command', 'folder_access', 'plan', 'other']),
   summary: z.string(),
   paths: z.array(z.string()),
-  command: z.string().nullable()
+  command: z.string().nullable(),
+  again: z.boolean().optional(),
+  changes: z.array(FileChange).optional()
 })
 export type ApprovalRequest = z.infer<typeof ApprovalRequest>
 
@@ -93,6 +118,8 @@ export const EngineEvent = z.discriminatedUnion('type', [
   z.object({ type: z.literal('text_delta'), text: z.string() }),
   z.object({ type: z.literal('tool_start'), toolCallId: z.string(), name: z.string(), summary: z.string() }),
   z.object({ type: z.literal('tool_end'), toolCallId: z.string(), ok: z.boolean() }),
+  z.object({ type: z.literal('file_changes'), changes: z.array(FileChange).min(1) }),
+  z.object({ type: z.literal('steps'), steps: z.array(Step) }),
   z.object({ type: z.literal('approval_request'), request: ApprovalRequest }),
   z.object({ type: z.literal('usage'), inputTokens: z.number().int().nonnegative(), outputTokens: z.number().int().nonnegative() }),
   z.object({ type: z.literal('rate_limit'), windows: z.array(QuotaWindow) }),
@@ -115,5 +142,3 @@ export interface EngineAdapter {
   capabilities(): Promise<EngineCapabilities>
   start(input: EngineInput): EngineRun
 }
-
-export type QuotaReader = (engine: EngineId) => Promise<QuotaWindow[] | null>

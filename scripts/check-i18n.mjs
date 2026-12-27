@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 
-const root = new URL('..', import.meta.url).pathname
+const root = join(import.meta.dirname, '..')
 const dir = join(root, 'app/renderer/src/i18n')
 const zh = JSON.parse(readFileSync(join(dir, 'zh.json'), 'utf8'))
 const en = JSON.parse(readFileSync(join(dir, 'en.json'), 'utf8'))

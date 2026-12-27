@@ -3,6 +3,10 @@ import { z } from 'zod'
 import type { Translate } from '../../contracts/i18n.js'
 import { PlanConfig, type PlanItem, type WorkspaceView } from '../../contracts/workspace.js'
 
+export function dependenciesChanged(before: readonly string[], after: readonly string[]) {
+  return before.length !== after.length || before.some((id, index) => id !== after[index])
+}
+
 export function toConfig({ workspace, items }: WorkspaceView): PlanConfig {
   const { name, folder, goal, deliverTo, format } = workspace
   return {

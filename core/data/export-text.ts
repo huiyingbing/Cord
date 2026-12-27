@@ -8,12 +8,13 @@ import { getCustomInstructions, getMemory } from '../db/user.js'
 import { listArtifacts, listProgress } from '../db/work-results.js'
 import { listActivity, readWorkspaces } from '../db/workspace-data.js'
 import { localTime } from './dates.js'
+import { authorNames } from './signatures.js'
 
 type Speaker = Progress['author'] | 'note'
 
 function speaker(who: Speaker, t: Translate) {
   if (who === 'user') return t('left.you')
-  if (who === 'assistant') return 'Assistant'
+  if (who === 'assistant') return authorNames.assistant
   if (who === 'note') return ''
   return t('engine.' + who)
 }

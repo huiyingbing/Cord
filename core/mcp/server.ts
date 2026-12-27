@@ -4,11 +4,12 @@ import { randomBytes } from 'node:crypto'
 import { z } from 'zod'
 import type { Run } from '../../contracts/conversation.js'
 import type { CoreApi, McpReply } from '../../contracts/core.js'
-import type { EngineId, McpAccess } from '../../contracts/engine.js'
+import { Step, type EngineId, type McpAccess } from '../../contracts/engine.js'
 import {
   assistantRecordDescription, recordDescription, dueDescription, artifactDescription, askUserDescription, handToAssistantDescription, progressDescription,
-  proposePlanDescription, assistantRememberDescription, itemRememberDescription, sendQuestionDescription
+  proposePlanDescription, assistantRememberDescription, itemRememberDescription, sendQuestionDescription, stepsDescription
 } from '../assistant/instructions.js'
+import { MAX_PROGRESS_CHARS, MAX_PROGRESS_WORDS, MAX_SHORT_TEXT_CHARS, MAX_STEPS, withinShortTextLimit } from '../assistant/limits.js'
 import { PlanHasWorkspaceError } from '../db/plan-replacement.js'
 import { nonBlank, proposal, type Proposal } from './proposal.js'
 
@@ -23,18 +24,23 @@ const request = z.object({
 const initialize = z.object({ protocolVersion: z.string().min(1) })
 const call = z.object({ name: z.string(), arguments: z.unknown() })
 const sentence = z.strictObject({ text: nonBlank })
+export const stepList = z.array(Step.extend({
+  text: nonBlank.refine(withinShortTextLimit, `Shorten each step to at most ${MAX_SHORT_TEXT_CHARS} characters.`)
+}).strict()).max(MAX_STEPS).refine(steps => steps.filter(step => step.status === 'in_progress').length <= 1,
+  'Mark at most one step as in_progress.')
+const updateSteps = z.strictObject({ steps: stepList.min(1) })
 const cjk = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Bopomofo}]/u
 export const progress = z.strictObject({
   text: nonBlank.refine(text => {
-    if (cjk.test(text)) return Array.from(text.replace(/\s/g, '')).length <= 30
-    return text.split(/\s+/).length <= 15
-  }, 'Shorten to 30 non-whitespace characters for Chinese, Japanese or Korean, or 15 words otherwise. Call update_progress again.')
+    if (cjk.test(text)) return Array.from(text.replace(/\s/g, '')).length <= MAX_PROGRESS_CHARS
+    return text.split(/\s+/).length <= MAX_PROGRESS_WORDS
+  }, `Shorten to ${MAX_PROGRESS_CHARS} non-whitespace characters for Chinese, Japanese or Korean, or ${MAX_PROGRESS_WORDS} words otherwise. Call update_progress again.`)
 })
 const artifact = z.strictObject({ path: z.string().min(1).regex(/^[^\0]+$/, 'Provide a file path without null bytes.') })
 const question = z.strictObject({ question: nonBlank })
 const sentQuestion = question.extend({ workItemId: z.string().min(1) })
 const handoff = z.strictObject({
-  topic: nonBlank.refine(text => Array.from(text).length <= 200, 'Shorten the topic to at most 200 characters.')
+  topic: nonBlank.refine(withinShortTextLimit, `Shorten the topic to at most ${MAX_SHORT_TEXT_CHARS} characters.`)
 })
 
 function tool(name: string, description: string, schema: z.ZodType) {
@@ -46,6 +52,7 @@ const assistantRecord = sentence.extend({ workspaceId: nonBlank.optional(), plan
     'Provide exactly one of workspaceId or planId.')
 const dueDate = z.strictObject({ workItemId: nonBlank, due: z.iso.date().nullable() })
 const dueTool = tool('set_due_date', dueDescription, dueDate)
+const stepsTool = tool('update_steps', stepsDescription, updateSteps)
 const assistantTools = [
   {
     name: 'propose_plan',
@@ -55,12 +62,12 @@ const assistantTools = [
       anyOf: [{ required: ['workspaceId'] }, { required: ['name'], properties: { name: { pattern: '\\S' } } }]
     }
   },
-  tool('remember_user', assistantRememberDescription, sentence), dueTool,
+  tool('remember_user', assistantRememberDescription, sentence), dueTool, stepsTool,
   tool('add_to_record', assistantRecordDescription, assistantRecord),
   tool('send_to_work_item', sendQuestionDescription, sentQuestion)
 ]
 const itemTools = [
-  dueTool,
+  dueTool, stepsTool,
   tool('add_to_record', recordDescription, sentence),
   tool('remember_user', itemRememberDescription, sentence),
   tool('update_progress', progressDescription, progress),
@@ -84,6 +91,7 @@ interface Actions {
     changed: boolean; start?: string
   }
   updateProgress(run: Run, workItemId: string, text: string): void
+  updateSteps(run: Run, steps: Step[]): void
   submitArtifact(run: Run, workItemId: string, path: string): void
   askUser(run: Run, question: string): void
   sendQuestion(run: Run, workItemId: string, question: string): void
@@ -104,6 +112,12 @@ function callTool(actions: Actions, { run, workspaceId, workItemId }: McpRun, pa
   if (!parsed.success) return invalid(parsed.error)
   const { name, arguments: args } = parsed.data
   try {
+    if (name === 'update_steps') {
+      const input = updateSteps.safeParse(args)
+      if (!input.success) return invalid(input.error)
+      actions.updateSteps(run, input.data.steps)
+      return toolResult('Steps updated.')
+    }
     if (name === 'hand_to_assistant' && workItemId !== null) {
       const input = handoff.safeParse(args)
       if (!input.success) return invalid(input.error)
@@ -218,7 +232,7 @@ function rpcError(id: string | number | null, code: number, message: string): Mc
   return { status: 200, body: { jsonrpc: '2.0', id, error: { code, message } } }
 }
 
-export function createMcpHandler(actions: Actions): CoreApi['handleMcp'] {
+export function createMcpHandler(appVersion: string, actions: Actions): CoreApi['handleMcp'] {
   return async (token, body) => {
     const run = actions.getRun(token)
     if (!run) return { status: 401, body: null }
@@ -233,7 +247,7 @@ export function createMcpHandler(actions: Actions): CoreApi['handleMcp'] {
         if (!init.success) return rpcError(id, -32602, 'Expected protocolVersion')
         return reply({
           protocolVersion: init.data.protocolVersion, capabilities: { tools: {} },
-          serverInfo: { name: 'cord', version: '0.1.0' }
+          serverInfo: { name: 'cord', version: appVersion }
         })
       }
       case 'ping': return reply({})

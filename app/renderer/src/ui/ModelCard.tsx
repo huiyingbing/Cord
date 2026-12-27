@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { EngineId } from '../../../../contracts/engine.js'
+import { useCaps, useCapsAgain } from '../lib/caps.js'
 import { usePopover } from '../lib/dismiss.js'
 import { cardSpot, pickerNote, type CardSpot } from '../lib/picker.js'
 import { quotaShort } from '../lib/quota.js'
@@ -25,18 +26,10 @@ export function AgentModels({ value, tab, onTab, onPick, listRef, listHeight }: 
   const t = useT()
   const engines = useStore((s) => s.engines)
   const quota = useStore((s) => s.quota)
-  const caps = useStore((s) => s.caps[tab])
-  const loadCaps = useStore((s) => s.loadCaps)
+  const caps = useCaps(tab)
+  useCapsAgain(tab)
   const state = engines?.find((e) => e.engine === tab)
   const note = pickerNote(t, state, caps)
-
-  useEffect(() => {
-    if (caps === undefined) void loadCaps(tab)
-  }, [tab, caps, loadCaps])
-  const again = caps === null && !!state?.loggedIn
-  useEffect(() => {
-    if (again) void loadCaps(tab)
-  }, [tab])
 
   return (
     <>

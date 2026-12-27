@@ -1,11 +1,16 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { SearchHit, SearchResult } from '../../../../contracts/search.js'
 import type { TextKey } from '../i18n/index.js'
+import { SEARCH_MAX } from '../../../shared/limits.js'
+import { stripMarks } from '../../../shared/markdown.js'
 import { call } from '../lib/api.js'
+import { dateLabel, whenLabel } from '../lib/dates.js'
 import { explain } from '../lib/errors.js'
-import { engineName, goAssistant, useStore, useT } from '../lib/store.js'
-import { dateLabel } from './DatePicker.js'
-import { whenLabel } from './SessionPane.js'
+import { KEYS } from '../lib/keys.js'
+import { actorName } from '../lib/labels.js'
+import { once } from '../lib/live.js'
+import { engineName, goAssistant, say, useChanges, useStore, useT } from '../lib/store.js'
+import { SearchIcon } from './icons.js'
 
 interface Row {
   key: string
@@ -16,31 +21,50 @@ interface Row {
   go(): void | Promise<void>
 }
 const RECENT = 14
+const PAUSE = 150
 
 export function SearchPage() {
   const t = useT()
   const query = useStore((s) => s.query)
-  const tick = useStore((s) => s.tick)
+  const changed = useChanges('workspace', 'work_item', 'conversation', 'message', 'run')
   const workspaces = useStore((s) => s.workspaces)
-  const [result, setResult] = useState<SearchResult | null>(null)
+  const [result, setResult] = useState<(SearchResult & { query: string }) | null>(null)
   const [error, setError] = useState('')
+  const [composing, setComposing] = useState(false)
+  const wanted = useRef<string | null>(null)
+  const [search] = useState(() =>
+    once(async () => {
+      const query = wanted.current ?? ''
+      try {
+        const found = await call('search.query', { query })
+        setResult({ ...found, query })
+        setError('')
+      } catch (e) {
+        setError(explain(say, e))
+      }
+    })
+  )
   const words = query.toLowerCase().split(/\s+/).filter(Boolean)
 
   useEffect(() => {
-    let live = true
-    call('search.query', { query }).then(
-      (r) => live && (setResult(r), setError('')),
-      (e: unknown) => live && setError(explain(t, e))
+    if (composing || query === wanted.current) return
+    const timer = setTimeout(
+      () => {
+        wanted.current = query
+        void search()
+      },
+      wanted.current?.trim() ? PAUSE : 0
     )
-    return () => {
-      live = false
-    }
-  }, [query, tick])
+    return () => clearTimeout(timer)
+  }, [query, composing, search])
+  useEffect(() => {
+    if (wanted.current !== null) void search()
+  }, [changed, search])
 
   const s = () => useStore.getState()
   const actions: Row[] = [
-    { key: 'new', type: 'search.kind.action', title: t('search.new'), sub: t('search.new.sub'), hint: '⌘N', go: goAssistant },
-    { key: 'settings', type: 'search.kind.action', title: t('search.settings'), sub: t('search.settings.sub'), hint: '⌘,', go: () => s().openSettings('profile') },
+    { key: 'new', type: 'search.kind.action', title: t('search.new'), sub: t('search.new.sub'), hint: KEYS.new, go: goAssistant },
+    { key: 'settings', type: 'search.kind.action', title: t('search.settings'), sub: t('search.settings.sub'), hint: KEYS.settings, go: () => s().openSettings('profile') },
     { key: 'instr', type: 'search.kind.action', title: t('search.instr'), sub: t('set.instr.desc'), hint: '', go: () => s().openSettings('instr') },
     { key: 'models', type: 'search.kind.action', title: t('search.models'), sub: t('search.models.sub'), hint: '', go: () => s().openSettings('models') }
   ]
@@ -64,12 +88,13 @@ export function SearchPage() {
         ...base,
         type: 'search.kind.artifact',
         sub: `${h.workItemTitle} · ${whenLabel(t, h.updatedAt)}`,
-        go: () => s().openSession(h.workItemId).then(() => s().set({ sessionTab: 'outputs' }))
+        go: () => s().openSession(h.workItemId, 'outputs')
       }
-    const who = h.author === 'user' ? t('left.you') : h.author === 'assistant' ? t('left.assistant') : h.workItemId ? engineName(t, h.author) : t('left.assistant')
+    if (h.author !== 'user') base.title = stripMarks(h.title)
+    const who = actorName(t, h.author === 'user' || h.workItemId ? h.author : 'assistant')
     if (h.workItemId === null) return { ...base, type: 'search.kind.main', sub: who, go: () => s().set({ page: { kind: 'assistant' } }) }
     const id = h.workItemId
-    return { ...base, type: 'search.kind.message', sub: `${h.workItemTitle} · ${who}`, go: () => s().openSession(id).then(() => s().set({ sessionTab: 'chat' })) }
+    return { ...base, type: 'search.kind.message', sub: `${h.workItemTitle} · ${who}`, go: () => s().openSession(id, 'chat') }
   }
 
   const recent: SearchHit[] = [
@@ -83,20 +108,27 @@ export function SearchPage() {
   const hits = result?.hits ?? []
   const rows = searching ? [...actionHits, ...hits.map(row)] : [...actions.slice(0, 3), ...recent.map(row)].slice(0, RECENT)
   const total = actionHits.length + (result?.total ?? 0)
-  const caption = searching ? (total > rows.length ? t('search.foundTop', { n: total, shown: rows.length }) : t('search.found', { n: total })) : t(workspaces.length > 0 ? 'search.recent' : 'search.start')
+  const waiting = searching && !result?.query.trim() && result?.query !== query
+  const caption = waiting ? '' : searching ? (total > rows.length ? t('search.foundTop', { n: total, shown: rows.length }) : t('search.found', { n: total })) : t(workspaces.length > 0 ? 'search.recent' : 'search.start')
 
   return (
     <section className="search-page" aria-label={t('left.search')}>
       <h1>{t('left.search')}</h1>
       <div className="search-box">
-        <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#5A5E68" strokeWidth="2" strokeLinecap="round">
-          <circle cx="11" cy="11" r="7" />
-          <path d="m20 20-3.5-3.5" />
-        </svg>
+        <SearchIcon size={17} />
         <label htmlFor="search-input" className="sr">
           {t('search.label')}
         </label>
-        <input id="search-input" autoFocus maxLength={200} value={query} onChange={(e) => s().set({ query: e.target.value })} placeholder={t('search.placeholder')} />
+        <input
+          id="search-input"
+          autoFocus
+          maxLength={SEARCH_MAX}
+          value={query}
+          onChange={(e) => s().set({ query: e.target.value })}
+          onCompositionStart={() => setComposing(true)}
+          onCompositionEnd={() => setComposing(false)}
+          placeholder={t('search.placeholder')}
+        />
       </div>
       <div className="search-caption">
         <span style={{ flex: 1 }} role="status">
@@ -118,7 +150,7 @@ export function SearchPage() {
             </span>
           </button>
         ))}
-        {rows.length === 0 && result && <div className="none">{t('search.none')}</div>}
+        {rows.length === 0 && result?.query === query && <div className="none">{t('search.none')}</div>}
       </div>
     </section>
   )

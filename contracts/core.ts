@@ -1,9 +1,9 @@
 // The interface between the app and core. The app supplies time, IDs, translations and engines, which keeps core deterministic and easy to test.
 
 import type { AppSettings, Conversation, ConversationConfig, ConversationView, FileRef, Message, Run, WorkDefaultPatch } from './conversation.js'
-import type { ApprovalDecision, EngineAdapter, EngineId, QuotaReader } from './engine.js'
+import type { ApprovalDecision, ChangeLines, EngineAdapter, EngineId } from './engine.js'
 import type { Translate } from './i18n.js'
-import type { Activity, Artifact, EngineContext, MovePlace, OverviewReminder, Plan, PlanConfig, Progress, Reminder, UserMemory, WorkItem, WorkItemPatch, WorkspaceRecord, WorkspaceView } from './workspace.js'
+import type { Activity, Artifact, EngineContext, ItemActivity, MovePlace, OverviewReminder, Plan, PlanConfig, Progress, Reminder, UserMemory, WorkItem, WorkItemPatch, WorkspaceRecord, WorkspaceView } from './workspace.js'
 import type { BackupInfo } from './backup.js'
 import type { SearchResult } from './search.js'
 import type { AppUsageEvent, ExportResult, UsageEntry, UsageRecord } from './usage.js'
@@ -18,7 +18,6 @@ export interface CoreDeps {
   newId(): string
   t: Translate
   engines: Readonly<Record<EngineId, EngineAdapter>>
-  readQuota: QuotaReader
   engineContext(): EngineContext[]
   mcpUrl: string | null
 }
@@ -43,6 +42,8 @@ export interface CoreChange {
     | 'activity'
     | 'usage'
   id: string | null
+  conversationId?: string
+  append?: { at: number; text: string }
 }
 
 export interface CoreApi {
@@ -60,6 +61,7 @@ export interface CoreApi {
   getAssistantConversation(): Conversation | null
   updateConversationConfig(conversationId: string, patch: Partial<ConversationConfig>): Conversation
   getConversationView(conversationId: string): ConversationView
+  getFileChange(runId: string, path: string): ChangeLines | null
   sendMessage(conversationId: string, text: string, refs?: FileRef[]): Message
   withdrawMessage(messageId: string): boolean
   stopRun(conversationId: string): Promise<void>
@@ -86,6 +88,8 @@ export interface CoreApi {
   openWorkItemConversation(workItemId: string): Conversation
   enterWorkItem(workItemId: string): Conversation
   updateWorkItem(workItemId: string, patch: WorkItemPatch, entry?: UsageEntry['edit']): WorkItem
+
+  listItemActivity(): ItemActivity[]
 
   listProgress(workItemId: string): Progress[]
   writeProgress(workItemId: string, text: string): Progress

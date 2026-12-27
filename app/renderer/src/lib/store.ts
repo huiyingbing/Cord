@@ -1,17 +1,21 @@
 // Interface state.
 
 import { create } from 'zustand'
-import type { AppSettings, Conversation, ConversationView, FileRef } from '../../../../contracts/conversation.js'
-import type { EngineCapabilities, EngineId } from '../../../../contracts/engine.js'
+import type { AppSettings, Conversation, ConversationView, FileRef, Run } from '../../../../contracts/conversation.js'
+import type { CoreChange } from '../../../../contracts/core.js'
+import type { EngineCapabilities, EngineId, QuotaWindow } from '../../../../contracts/engine.js'
 import type { RestoreResult } from '../../../../contracts/backup.js'
 import type { UiLanguage } from '../../../../contracts/i18n.js'
+import type { WorkItemStatus } from '../../../../contracts/status.js'
 import type { UsageEntry } from '../../../../contracts/usage.js'
-import type { WorkspaceView } from '../../../../contracts/workspace.js'
-import type { EngineQuota, EngineState, ModelNames, PanePrefs } from '../../../shared/ipc.js'
+import type { ItemActivity, MovePlace, WorkspaceView } from '../../../../contracts/workspace.js'
+import type { EngineState, ModelNames, PanePrefs } from '../../../shared/ipc.js'
 import { translate, type TextKey } from '../i18n/index.js'
 import { usedUp } from './agent.js'
 import { call } from './api.js'
 import { explain } from './errors.js'
+import { newer, once, share } from './live.js'
+import { reorder } from './order.js'
 import { fitPanes } from './panes.js'
 
 export const ENGINES: EngineId[] = ['codex', 'claude_code']
@@ -30,9 +34,10 @@ interface State {
   version: string
   settings: AppSettings | null
   engines: EngineState[] | null
-  quota: Partial<Record<EngineId, EngineQuota['windows'] | 'loading'>>
+  quota: Partial<Record<EngineId, QuotaWindow[] | null | 'loading'>>
   caps: Partial<Record<EngineId, EngineCapabilities | null>>
   modelNames: ModelNames
+  fullScreen: boolean
   checkedAt: number
   loginAt: Partial<Record<EngineId, number>>
   quotaAt: Partial<Record<EngineId, number>>
@@ -47,23 +52,25 @@ interface State {
   page: MainPage | { kind: 'settings'; tab: SettingsTab }
   query: string
   drafts: Record<string, Draft>
+  jump: { conversationId: string } | null
   prevPage: MainPage
   wsTab: WsTab
   card: { kind: 'plan'; planId: string } | { kind: 'workspace'; workspaceId: string } | { kind: 'new' } | null
   panes: PanePrefs
   session: { workItemId: string; conversationId: string } | null
   sessionOpen: boolean
-  sessionUnread: boolean
   sessionView: ConversationView | null
   sessionTab: 'chat' | 'outputs' | 'info'
   editing: string | null
   editEntry: UsageEntry['edit']
   dataError: 'unreadable' | 'too_new' | null
   restored: RestoreResult | null
-  tick: number
+  changes: Partial<Record<CoreChange['entity'], number>>
   leftError: string | null
   startError: string | null
   assistantUnread: boolean
+  activity: ItemActivity[] | null
+  seen: Record<string, number>
   showHidden: boolean
   folded: string[]
 
@@ -71,18 +78,21 @@ interface State {
   load(): Promise<void>
   reload(restored: RestoreResult): Promise<void>
   detect(): Promise<void>
-  refreshQuota(): Promise<void>
+  refreshQuota(engines?: EngineId[]): Promise<void>
   recheck(): Promise<void>
   loadCaps(engine: EngineId): Promise<EngineCapabilities | null>
   openAssistant(): Promise<void>
   refreshView(): Promise<void>
   refreshWorkspaces(): Promise<void>
-  openSession(workItemId: string): Promise<void>
+  refreshActivity(): Promise<void>
+  openSession(workItemId: string, tab?: State['sessionTab']): Promise<void>
   closeSession(): void
   toggleSession(): void
   toggleLeft(): void
   setPanes(change: Partial<PanePrefs>, save?: boolean): void
   toggleFold(workspaceId: string): void
+  setStatus(workItemId: string, status: WorkItemStatus, entry: UsageEntry['status']): Promise<void>
+  move(kind: 'workspace' | 'item', id: string, targetId: string, place: MovePlace): Promise<void>
   hideWorkspace(workspaceId: string): Promise<void>
   openSettings(tab: SettingsTab): void
   leaveSettings(): void
@@ -100,6 +110,7 @@ export const useStore = create<State>((set, get) => ({
   quota: {},
   caps: {},
   modelNames: {},
+  fullScreen: false,
   checkedAt: 0,
   loginAt: {},
   quotaAt: {},
@@ -114,12 +125,12 @@ export const useStore = create<State>((set, get) => ({
   page: { kind: 'assistant' },
   query: '',
   drafts: {},
+  jump: null,
   prevPage: { kind: 'assistant' },
   card: null,
   panes: fitPanes(undefined),
   session: null,
   sessionOpen: true,
-  sessionUnread: false,
   sessionView: null,
   sessionTab: 'chat',
   editing: null,
@@ -127,10 +138,12 @@ export const useStore = create<State>((set, get) => ({
   dataError: null,
   restored: null,
   wsTab: 'summary',
-  tick: 0,
+  changes: {},
   leftError: null,
   startError: null,
   assistantUnread: false,
+  activity: null,
+  seen: {},
   showHidden: false,
   folded: [],
 
@@ -138,19 +151,25 @@ export const useStore = create<State>((set, get) => ({
     try {
       await get().load()
     } catch (e) {
-      set({ startError: explain((key) => translate(get().language, key), e) })
+      set({ startError: explain(say, e) })
     }
   },
 
   async load() {
     const info = await call('app.getInfo', undefined)
-    set({ language: info.language, version: info.version, home: info.home, panes: fitPanes(info.panes), folded: info.folded, modelNames: info.modelNames, dataError: info.dataError })
+    set({ language: info.language, version: info.version, home: info.home, panes: fitPanes(info.panes), folded: info.folded, modelNames: info.modelNames, fullScreen: info.fullScreen, dataError: info.dataError })
     if (info.dataError) return
     const settings = await call('settings.get', undefined)
     set({ settings })
     if (settings.onboardingDone) {
       await Promise.all([get().openAssistant(), get().refreshWorkspaces()])
-      void get().detect().catch(() => {}).then(() => get().refreshQuota())
+      void get()
+        .detect()
+        .catch(() => {})
+        .then(() => {
+          void get().refreshQuota()
+          for (const e of ENGINES) if (get().caps[e] === undefined) void get().loadCaps(e).catch(() => {})
+        })
     }
   },
 
@@ -165,6 +184,8 @@ export const useStore = create<State>((set, get) => ({
       editing: null,
       caps: {},
       assistantUnread: false,
+      activity: null,
+      seen: {},
       prevPage: { kind: 'assistant' },
       page: { kind: 'settings', tab: 'data' },
       restored
@@ -189,30 +210,16 @@ export const useStore = create<State>((set, get) => ({
     if (!before) for (const e of engines) if (e.loggedIn && caps[e.engine] !== undefined) void get().loadCaps(e.engine).catch(() => {})
   },
 
-  async refreshQuota() {
-    const loading: State['quota'] = {}
-    for (const e of ENGINES) if (!get().quota[e]) loading[e] = 'loading'
-    set({ quota: { ...get().quota, ...loading } })
-    const list = await call('engines.quota', undefined).catch(() => ENGINES.map((engine) => ({ engine, windows: null })))
-    const quota: State['quota'] = {}
-    const now = Date.now()
-    const quotaAt = { ...get().quotaAt }
-    const drained = { ...get().drained }
-    for (const q of list) {
-      quota[q.engine] = q.windows
-      if (!q.windows?.length) continue
-      const out = usedUp(q.windows, now)
-      if (drained[q.engine] && !out) quotaAt[q.engine] = now
-      drained[q.engine] = out
-    }
-    set({ quota, quotaAt, drained })
+  async refreshQuota(engines = ENGINES) {
+    await Promise.all(engines.map((e) => readQuota[e]()))
   },
 
   async recheck() {
     const startedAt = Date.now()
     await get().detect().catch(() => {})
     await get().refreshQuota()
-    const { engines, quota, loginAt } = get()
+    const { engines, quota, loginAt, caps } = get()
+    for (const e of engines ?? []) if (e.loggedIn && caps[e.engine] === null) void get().loadCaps(e.engine).catch(() => {})
     const ok = (engines ?? []).filter((e) => e.loggedIn && Array.isArray(quota[e.engine])).map((e) => [e.engine, startedAt])
     set({ loginAt: { ...loginAt, ...Object.fromEntries(ok) } })
   },
@@ -237,40 +244,55 @@ export const useStore = create<State>((set, get) => ({
     set({ conversation, view, noConversation: false })
   },
 
-  async refreshView() {
+  refreshView: once(async () => {
     const conversation = get().conversation
     if (!conversation) return
+    const now = await call('conversation.view', { conversationId: conversation.id })
     const before = get().view
-    const view = await call('conversation.view', { conversationId: conversation.id })
+    const view = newer(before, now)
     const fresh = hasNews(before, view)
     set({ view, conversation: view.conversation, ...(fresh && get().page.kind !== 'assistant' ? { assistantUnread: true } : {}) })
-  },
+    const ended = view.runs.filter((r) => !going(r) && before?.runs.some((b) => b.id === r.id && going(b)))
+    if (ended.length > 0) void get().refreshQuota([...new Set(ended.map((r) => r.engine))])
+  }),
 
-  async refreshWorkspaces() {
-    const workspaces = await call('workspace.list', undefined)
+  refreshActivity: once(async () => setActivity(await call('workItem.activity', undefined))),
+
+  refreshWorkspaces: once(async () => {
+    const [list, activity] = await Promise.all([call('workspace.list', undefined), call('workItem.activity', undefined)])
+    const workspaces = share(get().workspaces, list)
     const page = get().page
     const session = get().session
     const gone = session && !workspaces.some((w) => w.items.some((i) => i.id === session.workItemId))
     if (page.kind === 'workspace' && !workspaces.some((w) => w.workspace.id === page.workspaceId)) set({ workspaces, page: { kind: 'assistant' } })
     else set({ workspaces })
+    setActivity(activity)
     if (gone) get().closeSession()
-  },
+  }),
 
-  async openSession(workItemId) {
+  async openSession(workItemId, tab) {
     const ws = get().workspaces.find((w) => w.items.some((i) => i.id === workItemId))
     if (ws) set({ page: { kind: 'workspace', workspaceId: ws.workspace.id } })
     const same = get().session?.workItemId === workItemId
     const conversation = await call('workItem.enter', { workItemId })
-    const sessionView = await call('conversation.view', { conversationId: conversation.id })
-    set({ session: { workItemId, conversationId: conversation.id }, sessionOpen: true, sessionView, sessionTab: same ? get().sessionTab : 'chat' })
+    const sessionView = newer(get().sessionView, await call('conversation.view', { conversationId: conversation.id }))
+    const stay = same && !itemCalls(get(), workItemId)
+    set({
+      session: { workItemId, conversationId: conversation.id },
+      sessionOpen: true,
+      sessionView,
+      sessionTab: tab ?? (stay ? get().sessionTab : 'chat'),
+      ...(itemWaiting(get(), workItemId) && { jump: { conversationId: conversation.id } })
+    })
   },
 
   closeSession() {
-    set({ session: null, sessionOpen: true, sessionUnread: false, sessionView: null, sessionTab: 'chat', editing: null })
+    set({ session: null, sessionOpen: true, sessionView: null, sessionTab: 'chat', editing: null })
   },
 
   toggleSession() {
-    set({ sessionOpen: !get().sessionOpen })
+    const s = get()
+    set(!s.sessionOpen && sessionNews(s) ? { sessionOpen: true, sessionTab: 'chat' } : { sessionOpen: !s.sessionOpen })
   },
 
   toggleLeft() {
@@ -289,6 +311,18 @@ export const useStore = create<State>((set, get) => ({
     const next = folded.includes(workspaceId) ? rest : [...rest, workspaceId]
     set({ folded: next })
     void call('app.setFolded', next).catch(() => {})
+  },
+
+  async setStatus(workItemId, status, entry) {
+    const show = (w: WorkspaceView) => (w.items.some((i) => i.id === workItemId) ? { ...w, items: w.items.map((i) => (i.id === workItemId ? { ...i, status } : i)) } : w)
+    await ahead(get().workspaces.map(show), () => call('workItem.setStatus', { workItemId, status, entry }))
+  },
+
+  async move(kind, id, targetId, place) {
+    const to = { targetId, place }
+    const { workspaces } = get()
+    if (kind === 'workspace') await ahead(reorder(workspaces, (w) => w.workspace.id, id, targetId, place), () => call('workspace.move', { workspaceId: id, ...to }))
+    else await ahead(workspaces.map((w) => ({ ...w, items: reorder(w.items, (i) => i.id, id, targetId, place) })), () => call('workItem.move', { workItemId: id, ...to }))
   },
 
   async hideWorkspace(workspaceId) {
@@ -327,34 +361,105 @@ export const useStore = create<State>((set, get) => ({
     set({ drafts: next.text ? { ...rest, [conversationId]: next } : rest })
   },
 
-  async refreshSession() {
+  refreshSession: once(async () => {
     const session = get().session
     if (!session) return
     try {
       const sessionView = await call('conversation.view', { conversationId: session.conversationId })
       if (get().session?.conversationId !== session.conversationId) return
-      const fresh = !shownItem(get()) && hasNews(get().sessionView, sessionView)
-      set({ sessionView, ...(fresh ? { sessionUnread: true } : {}) })
+      set({ sessionView: newer(get().sessionView, sessionView) })
     } catch {}
-  },
+  }),
 
   set(partial) {
     set(partial)
   }
 }))
 
+async function ahead(workspaces: WorkspaceView[], save: () => Promise<unknown>): Promise<void> {
+  useStore.setState({ workspaces })
+  try {
+    await save()
+  } finally {
+    await useStore.getState().refreshWorkspaces().catch(() => {})
+  }
+}
+
+const going = (r: Run): boolean => r.status === 'running' || r.status === 'stopping'
+
+const startedWith = new Map<string, EngineId>()
+
+function setActivity(now: ItemActivity[]): void {
+  const { activity: old, seen, workspaces, refreshQuota, set } = useStore.getState()
+  const next = Object.fromEntries(now.map((a) => [a.workItemId, old ? Math.min(seen[a.workItemId] ?? 0, a.news) : a.news]))
+  set({ activity: share(old, now), seen: share(seen, next) })
+  const used = new Set<EngineId | undefined>()
+  for (const { workItemId: id, running } of now) {
+    const engine = workspaces.flatMap((w) => w.items).find((i) => i.id === id)?.engine
+    if (running && engine && !startedWith.has(id)) startedWith.set(id, engine)
+    if (running || !startedWith.has(id)) continue
+    used.add(startedWith.get(id)).add(engine)
+    startedWith.delete(id)
+  }
+  if (used.size > 0) void refreshQuota(ENGINES.filter((e) => used.has(e)))
+}
+
+async function takeQuota(engine: EngineId): Promise<void> {
+  const { getState: get, setState: set } = useStore
+  if (!get().quota[engine]) set({ quota: { ...get().quota, [engine]: 'loading' } })
+  const windows = await call('engines.quota', { engine }).catch(() => null)
+  const { quota, quotaAt, drained } = get()
+  const now = Date.now()
+  const out = windows?.length ? usedUp(windows, now) : drained[engine]
+  set({
+    quota: { ...quota, [engine]: share(quota[engine], windows) },
+    drained: { ...drained, [engine]: out },
+    ...(drained[engine] && !out && { quotaAt: { ...quotaAt, [engine]: now } })
+  })
+}
+const readQuota = { codex: once(() => takeQuota('codex')), claude_code: once(() => takeQuota('claude_code')) }
+
+export const useChanges = (...kinds: CoreChange['entity'][]): number => useStore((s) => kinds.reduce((n, k) => n + (s.changes[k] ?? 0), 0))
+
 export const modelLabel = (s: Pick<State, 'modelNames'>, engine: EngineId, model: string): string => s.modelNames[engine]?.[model] ?? model
+export function useModelLabel(): (engine: EngineId, model: string) => string {
+  const modelNames = useStore((s) => s.modelNames)
+  return (engine, model) => modelLabel({ modelNames }, engine, model)
+}
 
 export const shownItem = (s: State): string | undefined => (s.sessionOpen && s.page.kind !== 'settings' ? s.session?.workItemId : undefined)
 
-export const sessionNews = (s: State): boolean => !shownItem(s) && (s.sessionUnread || !!s.sessionView?.pendingApprovals.length)
+const readItem = (s: State): string | undefined => (s.sessionTab === 'chat' ? shownItem(s) : undefined)
 
-export const assistantNews = (s: State): boolean => s.page.kind !== 'assistant' && (s.assistantUnread || !!s.view?.pendingApprovals.length)
+const activityOf = (s: State, workItemId: string) => s.activity?.find((a) => a.workItemId === workItemId)
+
+export const itemRunning = (s: State, workItemId: string): boolean => !!activityOf(s, workItemId)?.running
+
+export const itemNews = (s: State, workItemId: string): boolean => {
+  const now = activityOf(s, workItemId)
+  return !!now && readItem(s) !== workItemId && now.news > (s.seen[workItemId] ?? 0)
+}
+
+export const itemWaiting = (s: State, workItemId: string): boolean => !!activityOf(s, workItemId)?.waiting
+
+const itemCalls = (s: State, workItemId: string): boolean => itemNews(s, workItemId) || (itemWaiting(s, workItemId) && readItem(s) !== workItemId)
+
+export const sessionNews = (s: State): boolean => !!s.session && itemCalls(s, s.session.workItemId)
+
+export const assistantNews = (s: State): boolean => s.page.kind !== 'assistant' && s.assistantUnread
+
+export const assistantWaiting = (s: State): boolean => !!s.view?.pendingApprovals.length
+
+export const leftNews = (s: State): boolean =>
+  assistantNews(s) ||
+  (assistantWaiting(s) && s.page.kind !== 'assistant') ||
+  s.workspaces.some((w) => !w.workspace.hidden && w.items.some((i) => itemCalls(s, i.id)))
 
 function hasNews(before: ConversationView | null, now: ConversationView): boolean {
   if (before?.conversation.id !== now.conversation.id) return false
   const said = (v: ConversationView) => {
-    const skip = new Set(v.runs.filter((r) => ['running', 'stopping', 'stopped'].includes(r.status)).map((r) => r.id))
+    const retried = (i: number) => (v.runs[i + 1]?.attempt ?? 1) > 1
+    const skip = new Set(v.runs.filter((r, i) => r.status !== 'completed' && (['running', 'stopping', 'stopped'].includes(r.status) || retried(i))).map((r) => r.id))
     return v.messages.filter((m) => m.author !== 'user' && m.author !== 'note' && !(m.author === 'agent' && skip.has(m.runId))).map((m) => m.id)
   }
   const old = new Set(said(before))
@@ -364,10 +469,15 @@ function hasNews(before: ConversationView | null, now: ConversationView): boolea
 export function attempt(action: () => Promise<unknown>): void {
   const s = useStore.getState()
   if (s.leftError) s.set({ leftError: null })
-  action().catch((e: unknown) => s.set({ leftError: explain((key) => translate(useStore.getState().language, key), e) }))
+  action().catch((e: unknown) => s.set({ leftError: explain(say, e) }))
 }
 
 export const openItem = (workItemId: string) => attempt(() => useStore.getState().openSession(workItemId))
+
+export function openMain(): void {
+  const s = useStore.getState()
+  s.set({ page: { kind: 'assistant' }, ...(assistantWaiting(s) && s.conversation ? { jump: { conversationId: s.conversation.id } } : {}) })
+}
 
 export function goAssistant(): void {
   useStore.getState().set({ page: { kind: 'assistant' } })
@@ -385,15 +495,23 @@ export function tildePath(home: string, path: string): string {
   return home && (path === home || path.startsWith(home + '/')) ? '~' + path.slice(home.length) : path
 }
 
+export function shownPath(home: string, folder: string | null, path: string): string {
+  return folder && path.startsWith(folder + '/') ? path.slice(folder.length + 1) : tildePath(home, path)
+}
+
 export function useT() {
   const language = useStore((s) => s.language)
   return (key: TextKey, params?: Record<string, string | number>) => translate(language, key, params)
 }
 export type T = ReturnType<typeof useT>
 
+export const say: T = (key, params) => translate(useStore.getState().language, key, params)
+
 useStore.subscribe((s) => {
   if (s.assistantUnread && s.page.kind === 'assistant') useStore.setState({ assistantUnread: false })
-  if (s.sessionUnread && shownItem(s)) useStore.setState({ sessionUnread: false })
+  const read = readItem(s)
+  const now = read && activityOf(s, read)
+  if (now && s.seen[read] !== now.news) useStore.setState({ seen: { ...s.seen, [read]: now.news } })
 })
 
 export function engineName(t: T, engine: EngineId): string {

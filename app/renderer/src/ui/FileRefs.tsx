@@ -53,7 +53,7 @@ function FileTip({ path, line, pane }: TipAt) {
   )
 }
 
-const reveal = (el: HTMLElement | null) => el?.scrollIntoView({ block: 'nearest' })
+export const reveal = (el: HTMLElement | null) => el?.scrollIntoView({ block: 'nearest' })
 
 type UserMessage = Extract<Message, { author: 'user' }>
 

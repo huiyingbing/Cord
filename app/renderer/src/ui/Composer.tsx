@@ -5,6 +5,7 @@ import type { TextKey } from '../i18n/index.js'
 import { call } from '../lib/api.js'
 import { approvalDesc, approvalLabel, actualApproval, approvalModes } from '../lib/approval.js'
 import { explain } from '../lib/errors.js'
+import { useCaps } from '../lib/caps.js'
 import { workEffort } from '../lib/defaults.js'
 import { useDismiss } from '../lib/dismiss.js'
 import { actualEffort, effortsOf, keepEffort } from '../lib/effort.js'
@@ -47,11 +48,9 @@ export function Composer({ conversation, onSend, error, setError, queuedChars, q
   const over = limitHint(t, chars, queuedChars, session)
   const setDraft = (change: Partial<Draft>) => useStore.getState().setDraft(conversation.id, change)
   const [menu, setMenu] = useState<'approval' | 'picker' | null>(null)
-  const caps = useStore((s) => s.caps)
   const workspaceName = useStore((s) => s.workspaces.filter((w) => !w.workspace.hidden).sort((a, b) => b.workspace.createdAt - a.workspace.createdAt)[0]?.workspace.name)
-  const loadCaps = useStore((s) => s.loadCaps)
   const config = conversation.config
-  const current = caps[config.engine]
+  const current = useCaps(config.engine)
   const boxRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const [at, setAt] = useState<{ start: number; end: number; query: string } | null>(null)
@@ -65,10 +64,6 @@ export function Composer({ conversation, onSend, error, setError, queuedChars, q
   const layer = useRef<HTMLDivElement>(null)
   const { show: showTip, hide: hideTip, tip } = useFileTip()
   const hits = at && files ? files.filter((f) => f.name.toLowerCase().includes(at.query.toLowerCase())).slice(0, 50) : []
-
-  useEffect(() => {
-    if (caps[config.engine] === undefined) void loadCaps(config.engine)
-  }, [config.engine, caps, loadCaps])
 
   const atOpen = !!at
   useEffect(() => {
@@ -122,6 +117,7 @@ export function Composer({ conversation, onSend, error, setError, queuedChars, q
   async function send() {
     const value = text.trim()
     if (!value || over) return
+    inputRef.current?.focus()
     const sending = trimRefs(text, refs)
     setDraft(NO_DRAFT)
     setAt(null)
@@ -245,6 +241,7 @@ export function Composer({ conversation, onSend, error, setError, queuedChars, q
       session={session}
       onPick={(approvalMode) => {
         setMenu(null)
+        inputRef.current?.focus()
         void update({ approvalMode })
       }}
     />
@@ -374,12 +371,10 @@ export function Composer({ conversation, onSend, error, setError, queuedChars, q
         <textarea
           id="main-input"
           ref={inputRef}
-          rows={2}
           value={text}
           placeholder={t('main.placeholder')}
           onChange={(e) => setDraft({ text: e.target.value })}
           onKeyDown={keyDown}
-          style={{ height: Math.min(240, Math.max(2, text.split('\n').length) * 23 + 18) }}
         />
         <div className="composer-bar">
           <button className="bar-icon h-plain" aria-label={t('main.addFile')} disabled>

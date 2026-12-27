@@ -1,19 +1,13 @@
 import { useRef, useState, type DragEvent, type ReactNode } from 'react'
-import type { WorkItemStatus } from '../../../../contracts/status.js'
-import type { MovePlace, WorkspaceView } from '../../../../contracts/workspace.js'
+import type { MovePlace, WorkItem, WorkspaceView } from '../../../../contracts/workspace.js'
 import { call } from '../lib/api.js'
 import { useDismiss } from '../lib/dismiss.js'
 import { placeAt, startDrag } from '../lib/drag.js'
+import { STATUS_TONE } from '../lib/labels.js'
 import { moved } from '../lib/order.js'
-import { attempt, openItem, shownItem, useStore, useT } from '../lib/store.js'
+import { attempt, itemNews, itemRunning, itemWaiting, openItem, shownItem, useStore, useT } from '../lib/store.js'
 import { ConfirmDialog } from './ConfirmDialog.js'
-import { ChevronIcon, MoreIcon, PinIcon, PlusIcon } from './icons.js'
-
-export const STATUS_TONE: Record<WorkItemStatus, { bg: string; fg: string }> = {
-  todo: { bg: '#E6E7EB', fg: '#5A5E68' },
-  in_progress: { bg: '#DCE7FB', fg: '#1D4ED8' },
-  done: { bg: '#DDF1E4', fg: '#1E6B3A' }
-}
+import { ChevronIcon, MoreIcon, PinIcon, PlusIcon, Spinner } from './icons.js'
 
 interface Dragged {
   kind: 'workspace' | 'item'
@@ -54,11 +48,7 @@ function useOrder() {
   function drop() {
     if (!now || !line) return
     const { kind, id } = now
-    const to = { targetId: line.id, place: line.place }
-    attempt(async () => {
-      await (kind === 'item' ? call('workItem.move', { workItemId: id, ...to }) : call('workspace.move', { workspaceId: id, ...to }))
-      await useStore.getState().refreshWorkspaces()
-    })
+    attempt(() => useStore.getState().move(kind, id, line.id, line.place))
   }
   return { drag, drop, leave: () => setLine(null) }
 }
@@ -122,6 +112,32 @@ export function WorkspaceList() {
   )
 }
 
+export function NewsDot() {
+  const t = useT()
+  return <span className="dot-new" role="img" aria-label={t('left.newsDot')} />
+}
+
+export function WaitingTag() {
+  const t = useT()
+  return <span className="chip warn">{t('left.waiting')}</span>
+}
+
+function ItemLabel({ item }: { item: WorkItem }) {
+  const t = useT()
+  const running = useStore((s) => itemRunning(s, item.id))
+  const news = useStore((s) => itemNews(s, item.id))
+  const waiting = useStore((s) => itemWaiting(s, item.id))
+  const color = STATUS_TONE[item.status].fg
+  return (
+    <>
+      {running ? <Spinner color={color} label={t('left.running')} /> : <span className="dot" style={{ background: color }} />}
+      <span className="title">{item.title}</span>
+      {news && <NewsDot />}
+      {waiting ? <WaitingTag /> : <span className="status">{t(`status.${item.status}`)}</span>}
+    </>
+  )
+}
+
 function Slot({ id, drag, className, onDragOver, children }: { id: string; drag: Drag; className: string; onDragOver(e: DragEvent<HTMLElement>): void; children: ReactNode }) {
   const line = drag.line?.id === id ? ` line-${drag.line.place}` : ''
   return (
@@ -138,6 +154,8 @@ function WorkspaceRow({ view, peers, drag }: { view: WorkspaceView; peers: strin
   const folded = useStore((s) => s.folded.includes(workspace.id))
   const here = useStore((s) => s.page.kind === 'workspace' && s.page.workspaceId === workspace.id && !shownItem(s))
   const selected = here || (folded && items.some((i) => i.id === openId))
+  const news = useStore((s) => s.folded.includes(workspace.id) && items.some((i) => itemNews(s, i.id)))
+  const waiting = useStore((s) => s.folded.includes(workspace.id) && items.some((i) => itemWaiting(s, i.id)))
   const [menu, setMenu] = useState(false)
   const [asking, setAsking] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
@@ -177,7 +195,12 @@ function WorkspaceRow({ view, peers, drag }: { view: WorkspaceView; peers: strin
           <button className="ws-main" onClick={go}>
             <span className="name">{workspace.name}</span>
             {workspace.pinned && <PinIcon label={t('ws.pinned')} />}
-            <span className="progress">{workspace.status === 'delivered' ? t('ws.delivered') : t('ws.progress', { done, total: items.length })}</span>
+            {news && <NewsDot />}
+            {waiting ? (
+              <WaitingTag />
+            ) : (
+              <span className="progress">{workspace.status === 'delivered' ? t('ws.delivered') : t('ws.progress', { done, total: items.length })}</span>
+            )}
           </button>
           <button
             className="ws-more"
@@ -230,9 +253,7 @@ function WorkspaceRow({ view, peers, drag }: { view: WorkspaceView; peers: strin
                 }}
                 onClick={() => openItem(item.id)}
               >
-                <span className="dot" style={{ background: STATUS_TONE[item.status].fg }} />
-                <span className="title">{item.title}</span>
-                <span className="status">{t(`status.${item.status}`)}</span>
+                <ItemLabel item={item} />
               </button>
             </Slot>
           ))}

@@ -1,48 +1,8 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { usePopover } from '../lib/dismiss.js'
-import { useT, type T } from '../lib/store.js'
-
-export function parseDate(value: string): Date {
-  const [y, m, d] = value.split('-').map(Number)
-  return new Date(y ?? 1970, (m ?? 1) - 1, d ?? 1)
-}
-
-export function toValue(date: Date): string {
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
-}
-
-export function dateLabel(t: T, value: string): string {
-  const date = parseDate(value)
-  return t('date.short', { m: date.getMonth() + 1, d: date.getDate(), w: t(`week.${date.getDay()}` as 'week.0') })
-}
-
-export function monthTitle(t: T, month: Date): string {
-  return t('date.month', { y: month.getFullYear(), m: month.getMonth() + 1, name: t(`month.${month.getMonth()}` as 'month.0') })
-}
-
-export interface DayCell {
-  value: string
-  day: number
-  inMonth: boolean
-}
-
-export function monthCells(month: Date, rows?: number): DayCell[] {
-  const y = month.getFullYear()
-  const m = month.getMonth()
-  const lead = (new Date(y, m, 1).getDay() + 6) % 7
-  const days = new Date(y, m + 1, 0).getDate()
-  const count = (rows ?? Math.ceil((lead + days) / 7)) * 7
-  const cells: DayCell[] = []
-  for (let i = 0; i < count; i++) {
-    const date = new Date(y, m, 1 - lead + i)
-    cells.push({ value: toValue(date), day: date.getDate(), inMonth: date.getMonth() === m })
-  }
-  return cells
-}
-
-export const WEEK_ORDER = [1, 2, 3, 4, 5, 6, 0] as const
+import { dateLabel, monthCells, monthTitle, parseDate, toValue, WEEK_ORDER } from '../lib/dates.js'
+import { useT } from '../lib/store.js'
 
 const HEIGHT = 318
 const WIDTH = 252

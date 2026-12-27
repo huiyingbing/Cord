@@ -4,12 +4,12 @@ import type Database from 'better-sqlite3'
 import { countChars, MAX_MESSAGE_CHARS, type FileRef, type Run } from '../../contracts/conversation.js'
 import type { CoreChange, CoreDeps } from '../../contracts/core.js'
 import type { Translate } from '../../contracts/i18n.js'
-import type { Progress } from '../../contracts/workspace.js'
 import { assignment, localDate, record } from '../assistant/instructions.js'
 import { assistantId } from '../db/conversations.js'
-import { recordItemActivity, shortDate } from '../db/work-item.js'
-import { listArtifacts } from '../db/work-results.js'
-import { getWorkspace } from '../db/workspace-data.js'
+import { insertActivity, insertAssistantMessage, insertNote } from '../db/entries.js'
+import { shortDate } from '../db/work-item.js'
+import { listArtifacts, prepareLatestProgress } from '../db/work-results.js'
+import { getWorkspace, workspaceOf } from '../db/workspace-data.js'
 
 interface StoredMessage {
   text: string
@@ -52,30 +52,18 @@ export function queueAssistantHandoff(
   const handoff = record({ workspace: item.name, workItem: item.title, topic, userMessage: last ? messagePrompt(last) : null })
   db.prepare('INSERT INTO pending_handoff (conversationId, handoff) VALUES (?, ?)').run(main, handoff)
   const now = deps.now()
-  const noteId = deps.newId()
-  db.prepare(`
-    INSERT INTO message (id, conversationId, author, kind, text, createdAt) VALUES (?, ?, 'note', 'event', ?, ?)
-  `).run(noteId, run.conversationId, deps.t('session.handedToAssistant', { topic }), now)
+  const note = insertNote(db, deps, run.conversationId, deps.t('session.handedToAssistant', { topic }), now)
   const text = deps.t('activity.handedToAssistant', { topic })
-  return [{ entity: 'message', id: noteId }, recordItemActivity(db, deps, item, run.engine, text, now)]
-}
-
-type Latest = Pick<Progress, 'author' | 'text'>
-
-function latest(db: Database.Database, workItemId: string) {
-  return db.prepare<[string], Latest>(
-    'SELECT author, text FROM progress WHERE workItemId = ? ORDER BY seq DESC LIMIT 1'
-  ).get(workItemId)
+  return [note, insertActivity(db, deps, item, run.engine, text, now)]
 }
 
 function snapshot(db: Database.Database, workItemId: string, first: boolean) {
-  const row = db.prepare<[string], { workspaceId: string }>('SELECT workspaceId FROM work_item WHERE id = ?').get(workItemId)
-  if (!row) throw new Error('CORE_WORK_ITEM_NOT_FOUND')
-  const { workspace, items } = getWorkspace(db, row.workspaceId)
+  const { workspace, items } = getWorkspace(db, workspaceOf(db, workItemId))
   const byId = new Map(items.map(item => [item.id, item]))
   const item = byId.get(workItemId)!
+  const latest = first && item.dependsOn.length ? prepareLatestProgress(db) : undefined
   const upstream = item.dependsOn.map(id => ({
-    title: byId.get(id)!.title, progress: first ? latest(db, id) : undefined, files: listArtifacts(db, id)
+    title: byId.get(id)!.title, progress: latest?.get(id), files: listArtifacts(db, id)
   }))
   const questions = db.prepare<[string], { text: string }>(`
     SELECT text FROM sent_question WHERE workItemId = ?
@@ -121,16 +109,11 @@ export function introduce(
   const { t } = deps
   const engine = t(`engine.${data.item.engine}`)
   const date = shortDate(localDate(new Date(now)), t)
-  const insert = db.prepare(`
-    INSERT INTO message (id, conversationId, author, kind, text, createdAt) VALUES (?, ?, ?, ?, ?, ?)
-  `)
-  const joined = deps.newId()
-  const intro = deps.newId()
-  insert.run(joined, conversationId, 'note', 'joined', t('session.joined', { engine, date }), now)
-  insert.run(intro, conversationId, 'assistant', null, introduction(data, engine, t), now)
-  changes.push({ entity: 'work_item', id: workItemId }, { entity: 'message', id: joined }, { entity: 'message', id: intro })
+  const joined = insertNote(db, deps, conversationId, t('session.joined', { engine, date }), now, 'joined')
+  const intro = insertAssistantMessage(db, deps, conversationId, introduction(data, engine, t), now)
+  changes.push({ entity: 'work_item', id: workItemId }, joined, intro)
   const text = t('activity.joined', { engine, title: data.item.title })
-  changes.push(recordItemActivity(db, deps, data.item, 'assistant', text, now))
+  changes.push(insertActivity(db, deps, data.item, 'assistant', text, now))
   if (data.questions.length) {
     db.prepare('UPDATE sent_question SET enteredAt = ? WHERE workItemId = ? AND enteredAt IS NULL').run(now, workItemId)
     changes.push({ entity: 'conversation', id: null })

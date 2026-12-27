@@ -2,14 +2,14 @@
 
 import type Database from 'better-sqlite3'
 import type { CoreApi, CoreChange, CoreDeps } from '../../contracts/core.js'
-import type { EngineRun } from '../../contracts/engine.js'
+import type { EngineRun, Step } from '../../contracts/engine.js'
 import { assistantInstructions, workItemInstructions } from '../assistant/instructions.js'
-import { createEventStore } from '../db/run-events.js'
+import { createEventStore, runChange } from '../db/run-events.js'
 import { createRunStore, type Dispatch, type Outcome } from '../db/runs.js'
 import { getWorkModelContext } from '../db/settings.js'
 import { createProgressWriter } from '../db/work-results.js'
 import { assistantHandoffFlags, hasRecentWorkItemConversation } from '../handoff/materials.js'
-import { createMcpAccess } from '../mcp/server.js'
+import { createMcpAccess, stepList } from '../mcp/server.js'
 import { createOverviewStore, type OverviewUpdates } from '../reminders/overview.js'
 import { createAssistantQueue } from './summary.js'
 
@@ -22,7 +22,9 @@ interface ActiveRun {
   mcpToken: string | null
   canRetry: boolean
   skipSummary: boolean
+  replyLength: number
   stopping: 'completed' | 'stopped' | null
+  output?: Promise<void>
   exit?: Promise<void>
 }
 
@@ -102,7 +104,7 @@ export function createCoordinator(db: Database.Database, deps: CoreDeps, notify:
       jobs.enqueue(run, workItemId)
     }
     if (next) launch(next, { canRetry: !autoRetry })
-    notify({ entity: 'run', id: run.id })
+    notify(runChange(run))
     if (usage) notify(usage)
     if (notice) notify(notice)
     scheduleAssistant()
@@ -113,7 +115,11 @@ export function createCoordinator(db: Database.Database, deps: CoreDeps, notify:
     let outcome: Outcome = { status: 'failed', errorKind: 'crashed' }
     try {
       for await (const event of current.handle.events) {
-        if (active.get(run.conversationId) !== current || current.stopping) return
+        if (active.get(run.conversationId) !== current) return
+        if (current.stopping) {
+          if (event.type === 'turn_end' || event.type === 'error') break
+          if (event.type !== 'file_changes') continue
+        }
         if (event.type === 'turn_end') {
           current.mcpToken = null
           outcome = { status: event.reason }
@@ -123,6 +129,19 @@ export function createCoordinator(db: Database.Database, deps: CoreDeps, notify:
           current.mcpToken = null
           outcome = { status: 'failed', errorKind: event.kind }
           break
+        }
+        if (event.type === 'steps') {
+          const parsed = stepList.safeParse(event.steps)
+          if (parsed.success) updateSteps(run, parsed.data)
+          continue
+        }
+        if (event.type === 'text_delta') {
+          const change = events.appendText(run, current.replyLength, event.text)
+          if (change) {
+            current.replyLength += event.text.length
+            notify(change)
+          }
+          continue
         }
         const change = events.save(run, event)
         if (change) notify(change)
@@ -155,26 +174,27 @@ export function createCoordinator(db: Database.Database, deps: CoreDeps, notify:
       })
     } catch {
       const { finished, usage } = store.finish(dispatch, { status: 'failed', errorKind: 'crashed' }, false)
-      if (announced) notify({ entity: 'run', id: run.id })
+      if (announced) notify(runChange(run))
       else notifyDispatch(dispatch)
       if (usage) notify(usage)
       return finished
     }
     const current: ActiveRun = {
-      dispatch, workspaceId, handle, canRetry, skipSummary: false, stopping: null, mcpToken: mcp?.token ?? null
+      dispatch, workspaceId, handle, canRetry, skipSummary: false, replyLength: 0, stopping: null, mcpToken: mcp?.token ?? null
     }
     active.set(run.conversationId, current)
-    void consume(current)
+    current.output = consume(current)
     if (!announced) notifyDispatch(dispatch)
     return { ...run, userMessageIds: [...run.userMessageIds] }
   }
 
   function notifyDispatch({ run, sentIds, approvalChanged, workItemId }: Dispatch) {
+    const { conversationId } = run
     if (workItemId !== null) overview.dispatched(workItemId)
-    if (approvalChanged) notify({ entity: 'conversation', id: run.conversationId })
-    for (const id of sentIds) notify({ entity: 'message', id })
-    notify({ entity: 'message', id: run.replyMessageId })
-    notify({ entity: 'run', id: run.id })
+    if (approvalChanged) notify({ entity: 'conversation', id: conversationId })
+    for (const id of sentIds) notify({ entity: 'message', id, conversationId })
+    notify({ entity: 'message', id: run.replyMessageId, conversationId })
+    notify(runChange(run))
   }
 
   function launchUserRun(dispatch: Dispatch) {
@@ -186,6 +206,7 @@ export function createCoordinator(db: Database.Database, deps: CoreDeps, notify:
   async function requestStop(current: ActiveRun) {
     try {
       await current.handle.stop()
+      await current.output
     } catch {
       if (active.get(current.dispatch.run.conversationId) !== current) return
       throw new Error('CORE_ENGINE_STOP_FAILED')
@@ -199,11 +220,12 @@ export function createCoordinator(db: Database.Database, deps: CoreDeps, notify:
     if (!current.stopping) {
       store.stopping(run, question)
       current.stopping = question === undefined ? 'stopped' : 'completed'
+      current.replyLength = 0
       current.mcpToken = null
     }
     current.exit = requestStop(current).finally(() => { current.exit = undefined })
-    if (question !== undefined) notify({ entity: 'message', id: run.replyMessageId })
-    notify({ entity: 'run', id: run.id })
+    if (question !== undefined) notify({ entity: 'message', id: run.replyMessageId, conversationId: run.conversationId })
+    notify(runChange(run))
     return current.exit
   }
 
@@ -218,12 +240,13 @@ export function createCoordinator(db: Database.Database, deps: CoreDeps, notify:
       const { message, dispatch, waitingForAssistant } = store.send(conversationId, text, refs, jobs.running)
       if (waitingForAssistant) waitingAssistant = conversationId
       if (dispatch) launchUserRun(dispatch)
-      else notify({ entity: 'message', id: message.id })
+      else notify({ entity: 'message', id: message.id, conversationId })
       return message
     },
     withdrawMessage(messageId) {
-      if (!store.withdraw(messageId)) return false
-      notify({ entity: 'message', id: messageId })
+      const withdrawn = store.withdraw(messageId)
+      if (!withdrawn) return false
+      notify({ entity: 'message', id: messageId, conversationId: withdrawn.conversationId })
       scheduleAssistant()
       return true
     },
@@ -242,7 +265,7 @@ export function createCoordinator(db: Database.Database, deps: CoreDeps, notify:
       else if (waitingAssistant && typeof waitingAssistant !== 'string' && waitingAssistant.run.conversationId === conversationId) {
         const { finished } = store.finish(waitingAssistant, { status: 'stopped' }, false)
         waitingAssistant = null
-        notify({ entity: 'run', id: finished.id })
+        notify(runChange(finished))
       }
     },
     async respondApproval(runId, requestId, decision) {
@@ -251,7 +274,7 @@ export function createCoordinator(db: Database.Database, deps: CoreDeps, notify:
         throw new Error('CORE_APPROVAL_NOT_PENDING')
       }
       const response = current.handle.respondApproval(requestId, decision)
-      notify({ entity: 'run', id: runId })
+      notify(runChange(current.dispatch.run))
       await response
     },
     async idle() {
@@ -265,11 +288,18 @@ export function createCoordinator(db: Database.Database, deps: CoreDeps, notify:
     return current
   }
 
+  function updateSteps(run: Dispatch['run'], steps: Step[]) {
+    requireActiveRun(run)
+    const change = events.save(run, { type: 'steps', steps })
+    if (change) notify(change)
+  }
+
   scheduleAssistant()
 
   return {
     api,
     updates,
+    updateSteps,
     getOverviewReminder: overview.get,
     handToAssistant(run: Dispatch['run'], workItemId: string, topic: string) {
       const current = requireActiveRun(run)
@@ -292,6 +322,7 @@ export function createCoordinator(db: Database.Database, deps: CoreDeps, notify:
       for (const [id, current] of active) {
         if (current.workspaceId === null || store.hasActiveRun(id)) continue
         active.delete(id)
+        current.replyLength = 0
         if (!current.exit) void requestStop(current)
       }
       jobs.discardDeletedSessions()

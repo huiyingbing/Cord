@@ -3,19 +3,47 @@ import { SEARCH_EXCERPT, SEARCH_LIMIT, type SearchHit, type SearchResult } from 
 import { readWorkspaces } from '../db/workspace-data.js'
 
 type ArtifactRow = Omit<Extract<SearchHit, { kind: 'artifact' }>, 'kind' | 'workItemTitle'>
-type MessageRow = Omit<Extract<SearchHit, { kind: 'message' }>, 'kind' | 'workItemTitle'>
+type MessageHit = Extract<SearchHit, { kind: 'message' }>
+type MessageRow = Pick<MessageHit, 'id' | 'conversationId' | 'workItemId' | 'author'> & { text: string }
+
+const whitespace = '\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff'
+const searchable = "m.author <> 'note' AND ltrim(m.text, ?) <> ''"
 
 function foldCase(text: string) {
   return text.toLowerCase().replaceAll('ς', 'σ')
 }
 
-function match(words: string[], own: string, parent: string) {
+function match(words: string[], own: string | number[], parent: string) {
+  if (Array.isArray(own) && own.length === 1) return own[0] ? words[0] : undefined
   let first: string | undefined
-  for (const word of words) {
-    if (own.includes(word)) first ??= word
+  for (const [index, word] of words.entries()) {
+    if (typeof own === 'string' ? own.includes(word) : own[index]) first ??= word
     else if (!parent.includes(word)) return
   }
   return first
+}
+
+function scanMessages(db: Database.Database, words: string[], parents: Iterable<{ parent: string }>) {
+  type Row = [seq: number, createdAt: number, workItemId: string | null, text: string | null, ...matches: number[]]
+  const needsLower = /[a-z]/
+  const scans = words.reduce((n, word) => n + (needsLower.test(word) ? 2 : 1), 0)
+  const useJs = scans > 8 || words.some(word => /(?=\P{ASCII})\p{Cased}|[\ud800-\udfff]/u.test(word))
+  const params = useJs ? [] : words
+  const special: string[] = []
+  if (params.some(word => /[i\u0307]/.test(word))) special.push("instr(CAST(m.text AS BLOB), CAST('İ' AS BLOB))")
+  if (params.some(word => word.includes('k'))) special.push("instr(CAST(m.text AS BLOB), CAST('K' AS BLOB))")
+  const fallback = useJs ? 'm.text' : special.length ? `CASE WHEN ${special.join(' OR ')} THEN m.text END` : 'NULL'
+  const checks = params.map(word => {
+    const text = needsLower.test(word) ? 'lower(m.text)' : 'm.text'
+    return `instr(CAST(${text} AS BLOB), CAST(? AS BLOB))`
+  })
+  const allInText = params.length > 1 && ![...parents].some(({ parent }) => params.some(word => parent.includes(word)))
+  const columns = allInText ? [fallback, `CASE WHEN ${checks.join(' AND ')} THEN 1 ELSE 0 END`] : [fallback, ...checks]
+  return db.prepare<string[], Row>(`
+    SELECT m.seq, m.createdAt, c.workItemId, ${columns.join(', ')}
+    FROM message m JOIN conversation c ON c.id = m.conversationId
+    WHERE ${searchable}
+  `).raw().iterate(...params, whitespace)
 }
 
 function excerpt(text: string, word: string) {
@@ -33,56 +61,66 @@ function excerpt(text: string, word: string) {
 }
 
 export function createSearch(db: Database.Database) {
+  const count = db.prepare<[string], SearchResult['indexed']>(`
+    SELECT count(*) AS messages, (SELECT count(*) FROM artifact) AS artifacts FROM message m WHERE ${searchable}
+  `)
   const artifacts = db.prepare<[], ArtifactRow>(`
     SELECT id, workItemId, name AS title, updatedAt FROM artifact ORDER BY updatedAt DESC, seq DESC
   `)
-  const messages = db.prepare<[], MessageRow>(`
-    SELECT m.id, m.conversationId, c.workItemId, m.text AS title, m.createdAt,
+  const message = db.prepare<[number], MessageRow>(`
+    SELECT m.id, m.conversationId, c.workItemId, m.text,
       CASE WHEN m.author <> 'agent' THEN m.author
            WHEN c.kind = 'assistant' THEN 'assistant'
            ELSE r.engine END AS author
     FROM message m JOIN conversation c ON c.id = m.conversationId
     LEFT JOIN run r ON r.id = m.runId
-    WHERE m.author <> 'note' AND m.text <> ''
-    ORDER BY m.createdAt DESC, m.seq DESC
+    WHERE m.seq = ?
   `)
 
   return db.transaction((query: string): SearchResult => {
-    const words = foldCase(query).match(/\S+/gu) ?? []
+    const words = [...new Set(foldCase(query).match(/\S+/gu))]
+    if (!words.length) return { hits: [], total: 0, indexed: count.get(whitespace)! }
     const result: SearchResult = { hits: [], total: 0, indexed: { messages: 0, artifacts: 0 } }
     function collect(hit: SearchHit, own: string, parent = '') {
-      const first = match(words, foldCase(own), foldCase(parent))
-      if (!first) return
+      if (!match(words, foldCase(own), parent)) return
       result.total++
-      if (result.hits.length >= SEARCH_LIMIT) return
-      if (hit.kind === 'message') hit.title = excerpt(hit.title, first)
-      result.hits.push(hit)
+      if (result.hits.length < SEARCH_LIMIT) result.hits.push(hit)
     }
 
-    const views = words.length ? readWorkspaces(db) : []
+    const views = readWorkspaces(db)
     const names = new Map<string, { title: string; parent: string }>()
     for (const { workspace: { id, name, goal } } of views) {
       collect({ kind: 'workspace', id, title: name }, name + ' ' + goal)
     }
     for (const { workspace, items } of views) {
+      const parent = foldCase(workspace.name)
       for (const { id, title, description, workspaceId } of items) {
-        names.set(id, { title, parent: title + ' ' + workspace.name })
+        names.set(id, { title, parent: foldCase(title + ' ' + workspace.name) })
         collect({ kind: 'work_item', id, workspaceId, workspaceName: workspace.name, title },
-          title + ' ' + description, workspace.name)
+          title + ' ' + description, parent)
       }
     }
     for (const row of artifacts.iterate()) {
       result.indexed.artifacts++
-      if (!words.length) continue
       const item = names.get(row.workItemId)!
       collect({ kind: 'artifact', ...row, workItemTitle: item.title }, row.title, item.parent)
     }
-    for (const row of messages.iterate()) {
-      if (!row.title.trim()) continue
+    const remaining = SEARCH_LIMIT - result.hits.length
+    const found: { seq: number; createdAt: number; first: string }[] = []
+    for (const [seq, createdAt, workItemId, text, ...matches] of scanMessages(db, words, names.values())) {
       result.indexed.messages++
-      if (!words.length) continue
-      const item = row.workItemId === null ? null : names.get(row.workItemId)
-      collect({ kind: 'message', ...row, workItemTitle: item?.title ?? null }, row.title, item?.parent)
+      const item = workItemId === null ? null : names.get(workItemId)
+      const first = match(words, text === null ? matches : foldCase(text), item?.parent ?? '')
+      if (!first) continue
+      result.total++
+      if (remaining) found.push({ seq, createdAt, first })
+    }
+    found.sort((a, b) => b.createdAt - a.createdAt || b.seq - a.seq)
+    for (const { seq, createdAt, first } of found.slice(0, remaining)) {
+      const { id, conversationId, workItemId, author, text } = message.get(seq)!
+      const item = workItemId === null ? null : names.get(workItemId)
+      const title = excerpt(text, first)
+      result.hits.push({ kind: 'message', id, conversationId, workItemId, title, createdAt, author, workItemTitle: item?.title ?? null })
     }
     return result
   })

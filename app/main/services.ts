@@ -2,7 +2,8 @@
 
 import { app, dialog, shell, type BrowserWindow } from 'electron'
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, realpathSync, statSync } from 'node:fs'
+import { mkdirSync, statSync } from 'node:fs'
+import { realpath } from 'node:fs/promises'
 import { join, relative, sep } from 'node:path'
 import type { CoreApi } from '../../contracts/core.js'
 import type { ConversationConfig } from '../../contracts/conversation.js'
@@ -12,10 +13,13 @@ import type { UiLanguage } from '../../contracts/i18n.js'
 import { createCore } from '../../core/index.js'
 import { createClaudeDriver } from '../../engines/claude/driver.js'
 import { createCodexDriver } from '../../engines/codex/driver.js'
+import { askShellPath } from '../../engines/shared/env.js'
 import { PidRegistry } from '../../engines/shared/pids.js'
+import { within } from '../../engines/shared/process.js'
 import type { EngineDriver, EngineStatus, LoginSession } from '../../engines/types.js'
 import { translate, type TextKey } from '../renderer/src/i18n/index.js'
 import type { CordEvent, EngineState, ModelNames } from '../shared/ipc.js'
+import { linksIn, parseReply } from '../shared/markdown.js'
 import { folderSize, writeNew } from './data.js'
 import { knownModels, withShownEffort } from './engine-view.js'
 import { listFiles } from './files.js'
@@ -23,6 +27,7 @@ import { withFolder } from './folder.js'
 import type { Handlers } from './ipc.js'
 import { startMcpServer } from './mcp-server.js'
 import { createOnboardingUsage } from './onboarding-usage.js'
+import { openLink } from './open-link.js'
 
 const FILE_LIMIT = 500
 
@@ -42,9 +47,10 @@ export interface ServicesOptions {
 export async function createServices(options: ServicesOptions) {
   const pids = new PidRegistry(join(options.dataDir, 'engine-pids.json'))
   pids.killLeftovers()
+  const shellPath = askShellPath()
 
   const drivers: Record<EngineId, EngineDriver> = {
-    codex: createCodexDriver({ dataDir: options.dataDir, pids }),
+    codex: createCodexDriver({ dataDir: options.dataDir, pids, appVersion: app.getVersion() }),
     claude_code: createClaudeDriver({ dataDir: options.dataDir, pids })
   }
 
@@ -100,7 +106,6 @@ export async function createServices(options: ServicesOptions) {
         codex: withShownEffort(drivers.codex, () => caps.get('codex')),
         claude_code: withShownEffort(drivers.claude_code, () => caps.get('claude_code'))
       },
-      readQuota: (engine) => drivers[engine].readQuota(),
       engineContext,
       mcpUrl: mcp.url
     })
@@ -110,7 +115,7 @@ export async function createServices(options: ServicesOptions) {
     throw error
   }
   const cord: CoreApi = core
-  cord.onChange((change) => options.send({ type: 'core', entity: change.entity, id: change.id }))
+  cord.onChange((change) => options.send({ type: 'core', ...change }))
 
   const onboarding = createOnboardingUsage({
     now: () => Date.now(),
@@ -157,8 +162,28 @@ export async function createServices(options: ServicesOptions) {
     return null
   }
 
-  const firstDetect = detect().catch(() => {})
-  const warm = Promise.race([firstDetect.then(() => models), new Promise((resolve) => setTimeout(resolve, 5000).unref())])
+  let detecting: Promise<EngineState[]> | null = within(shellPath, 500).then(detect)
+  const firstDetect = detecting.then(() => {}, () => {}).then(() => void (detecting = null))
+  const warm = Promise.race([Promise.all([firstDetect.then(() => models), shellPath]), new Promise((resolve) => setTimeout(resolve, 5000).unref())])
+
+  const quotaReads = new Map<EngineId, Promise<QuotaWindow[] | null>>()
+  async function readQuota(engine: EngineId): Promise<QuotaWindow[] | null> {
+    if (statuses.get(engine)?.loggedIn === false) {
+      quotas.set(engine, null)
+      return null
+    }
+    const reading = quotaReads.get(engine)
+    if (reading) return reading
+    const current = () => quotaReads.get(engine) === read
+    const read = (async () => {
+      const windows = await drivers[engine].readQuota().catch(() => null)
+      if (current()) quotas.set(engine, windows)
+      if (!disposed) cord.checkReminders()
+      return windows
+    })().finally(() => current() && quotaReads.delete(engine))
+    quotaReads.set(engine, read)
+    return read
+  }
 
   const handlers: Omit<Handlers, AppMethods> = {
     'data.info': () => ({ path: options.dataDir, size: folderSize(options.dataDir) }),
@@ -179,24 +204,14 @@ export async function createServices(options: ServicesOptions) {
       const result = win ? await dialog.showOpenDialog(win, props) : await dialog.showOpenDialog(props)
       return result.canceled ? null : (result.filePaths[0] ?? null)
     },
-    'onboarding.suggestedFolder': () => ({ path: join(app.getPath('documents'), 'Cord'), home: app.getPath('home') }),
+    'onboarding.suggestedFolder': () => join(app.getPath('documents'), 'Cord'),
     'onboarding.complete': ({ defaultFolder }) => {
       mkdirSync(defaultFolder, { recursive: true })
       return cord.completeOnboarding(defaultFolder)
     },
 
-    'engines.detect': () => detect(),
-    'engines.quota': async () => {
-      const list = await Promise.all(
-        ENGINE_ORDER.map(async (engine) => {
-          const windows = statuses.get(engine)?.loggedIn === false ? null : await drivers[engine].readQuota().catch(() => null)
-          quotas.set(engine, windows)
-          return { engine, windows }
-        })
-      )
-      if (!disposed) cord.checkReminders()
-      return list
-    },
+    'engines.detect': () => detecting ?? detect(),
+    'engines.quota': ({ engine }) => readQuota(engine),
     'engines.capabilities': ({ engine }) => capabilities(engine),
     'engines.login': async ({ engine }) => {
       if (logins.has(engine)) return undefined
@@ -209,6 +224,8 @@ export async function createServices(options: ServicesOptions) {
       void session.done.then(({ ok }) => {
         logins.delete(engine)
         if (disposed) return
+        detecting = null
+        quotaReads.delete(engine)
         onboarding.login(engine, ok, startedAt)
         drivers[engine].invalidate()
         caps.delete(engine)
@@ -246,6 +263,16 @@ export async function createServices(options: ServicesOptions) {
       if (await shell.openPath(path)) throw new Error('FILE_OPEN_FAILED')
       return undefined
     },
+    'message.openLink': async ({ conversationId, from, url }) => {
+      const { conversation, messages, pendingApprovals } = cord.getConversationView(conversationId)
+      const text =
+        messages.find((m) => m.id === from && m.author === 'agent')?.text ?? pendingApprovals.find((p) => p.request.requestId === from && p.request.kind === 'plan')?.request.summary
+      if (!text || ![undefined, 'live' as const, 'cut' as const].some((stage) => linksIn(parseReply(text, stage)).includes(url))) throw new Error('link not found')
+      const { workItemId } = conversation
+      const folder = workItemId ? cord.listWorkspaces().find((w) => w.items.some((i) => i.id === workItemId))?.workspace.folder : cord.getSettings().defaultFolder
+      await openLink(url, folder ?? null, { external: (u) => shell.openExternal(u), file: (p) => shell.openPath(p), reveal: (p) => shell.showItemInFolder(p) })
+      return undefined
+    },
     'message.withdraw': ({ messageId }) => cord.withdrawMessage(messageId),
     'run.stop': async ({ conversationId }) => {
       await cord.stopRun(conversationId)
@@ -255,6 +282,7 @@ export async function createServices(options: ServicesOptions) {
       await warm
       return cord.retryRun(runId)
     },
+    'run.fileChange': ({ runId, path }) => cord.getFileChange(runId, path),
     'approval.respond': async ({ runId, requestId, decision }) => {
       await cord.respondApproval(runId, requestId, decision)
       return undefined
@@ -276,7 +304,6 @@ export async function createServices(options: ServicesOptions) {
     'reminder.acted': ({ reminderId }) => cord.markReminderActed(reminderId),
     'search.query': ({ query }) => cord.search(query),
     'workspace.list': () => cord.listWorkspaces(),
-    'workspace.get': ({ workspaceId }) => cord.getWorkspace(workspaceId),
     'plan.saveDraft': ({ planId, draft }) => cord.savePlanDraft(planId, draft),
     'plan.apply': ({ planId, config }) => withFolder(config.folder, () => cord.applyPlan(planId, config)),
     'workspace.create': ({ config }) => withFolder(config.folder, () => cord.createWorkspace(config)),
@@ -302,7 +329,6 @@ export async function createServices(options: ServicesOptions) {
       cord.deleteWorkspace(workspaceId)
       return undefined
     },
-    'workspace.activity': ({ workspaceId }) => cord.listActivity(workspaceId),
     'workspace.records': ({ workspaceId }) => ({
       activity: cord.listActivity(workspaceId),
       progress: cord.getWorkspace(workspaceId).items.flatMap((item) => cord.listProgress(item.id)),
@@ -312,6 +338,7 @@ export async function createServices(options: ServicesOptions) {
     'workItem.setStatus': ({ workItemId, status, entry }) => cord.setWorkItemStatus(workItemId, status, entry),
     'record.get': ({ workspaceId }) => cord.getWorkspaceRecord(workspaceId),
     'record.set': ({ workspaceId, text }) => cord.setWorkspaceRecord(workspaceId, text),
+    'workItem.activity': () => cord.listItemActivity(),
     'workItem.enter': ({ workItemId }) => cord.enterWorkItem(workItemId),
     'workItem.update': ({ workItemId, patch, entry }) => cord.updateWorkItem(workItemId, patch, entry),
     'artifact.list': ({ workItemId }) =>
@@ -322,6 +349,7 @@ export async function createServices(options: ServicesOptions) {
         } catch {}
         return { artifact, size }
       }),
+    'artifact.names': ({ workspaceId }) => Object.fromEntries(cord.getWorkspace(workspaceId).items.map((item) => [item.id, cord.listArtifacts(item.id).map((a) => a.name)])),
     'artifact.open': async ({ workItemId, artifactId }) => {
       const failed = await shell.openPath(artifactPath(workItemId, artifactId))
       if (failed) throw new Error('FILE_OPEN_FAILED')
@@ -334,20 +362,19 @@ export async function createServices(options: ServicesOptions) {
     }
   }
 
-  function workspaceFiles(workItemId: string) {
+  async function workspaceFiles(workItemId: string) {
     const view = cord.listWorkspaces().find((w) => w.items.some((i) => i.id === workItemId))
     if (!view) throw new Error('work item not found')
-    const root = realpathSync(view.workspace.folder)
+    const root = await realpath(view.workspace.folder)
     const outputs = new Map<string, { title: string; at: number }>()
     for (const item of view.items)
       for (const a of cord.listArtifacts(item.id)) if (!outputs.has(a.path) || outputs.get(a.path)!.at < a.updatedAt) outputs.set(a.path, { title: item.title, at: a.updatedAt })
-    const files = listFiles(root, FILE_LIMIT).map((path) => {
+    const newest = [...outputs].sort(([, a], [, b]) => b.at - a.at).map(([path]) => path)
+    return (await listFiles(root, FILE_LIMIT, newest)).map((path) => {
       const rel = relative(root, path)
       const dir = rel.includes(sep) ? rel.slice(0, rel.lastIndexOf(sep) + 1).split(sep).join('/') : ''
       return { name: path.slice(path.lastIndexOf(sep) + 1), path, output: outputs.get(path)?.title ?? null, dir }
     })
-    const at = (p: string) => outputs.get(p)?.at ?? 0
-    return [...files.filter((f) => f.output).sort((a, b) => at(b.path) - at(a.path)), ...files.filter((f) => !f.output)]
   }
 
   function artifactPath(workItemId: string, artifactId: string): string {

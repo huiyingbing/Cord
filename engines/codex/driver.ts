@@ -3,28 +3,49 @@
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { APPROVAL_MODES, type ApprovalDecision, type EngineCapabilities, type EngineEvent, type EngineInput, type EngineModel, type EngineRun, type QuotaWindow } from '../../contracts/engine.js'
-import { cleanEnv, findBinary } from '../shared/env.js'
+import { readText } from '../shared/changes.js'
+import { cleanEnv, locateBinary } from '../shared/env.js'
 import type { PidRegistry } from '../shared/pids.js'
-import { runText } from '../shared/process.js'
+import { runText, within } from '../shared/process.js'
 import { composePrompt } from '../shared/prompt.js'
 import { AsyncQueue } from '../shared/queue.js'
+import { markRepeats } from '../shared/repeat.js'
 import type { EngineDriver, EngineStatus, LoginSession } from '../types.js'
-import { CodexConnection } from './connection.js'
+import { CodexConnection, NoReply } from './connection.js'
 import { isBackgroundRun } from '../shared/run-kind.js'
-import { approvalFromCodex, CODEX_APPROVAL_METHODS, isApprovalElicitation, classifyCodexRequestError, CodexMapper, codexApprovalResult, quotaFromCodex } from './mapper.js'
+import { CODEX_APPROVAL_METHODS, isApprovalElicitation, classifyCodexRequestError, CodexMapper, codexApprovalResult, quotaFromCodex } from './mapper.js'
 
 type Json = Record<string, unknown>
 
 const { modes: MODES, fallback: FALLBACK } = APPROVAL_MODES.codex
 type CodexMode = (typeof MODES)[number]
 
-export function codexTurnSettings(mode: string, folders: readonly string[] = []): { thread: Json; turn: Json } {
+export interface CodexWorkspaceWrite {
+  networkAccess: boolean
+  writableRoots: string[]
+  excludeTmpdirEnvVar: boolean
+  excludeSlashTmp: boolean
+}
+
+export function codexWorkspaceWrite(config: unknown): CodexWorkspaceWrite {
+  const c = (config ?? {}) as Json
+  const own = ((c.sandbox_mode ?? 'workspace-write') === 'workspace-write' ? (c.sandbox_workspace_write ?? {}) : {}) as Json
+  return {
+    networkAccess: own.network_access === true,
+    writableRoots: Array.isArray(own.writable_roots) ? own.writable_roots.filter((r): r is string => typeof r === 'string') : [],
+    excludeTmpdirEnvVar: own.exclude_tmpdir_env_var === true,
+    excludeSlashTmp: own.exclude_slash_tmp === true
+  }
+}
+
+export function codexTurnSettings(mode: string, folders: readonly string[] = [], own: CodexWorkspaceWrite = codexWorkspaceWrite(null)): { thread: Json; turn: Json } {
   const m = (MODES as readonly string[]).includes(mode) ? (mode as CodexMode) : FALLBACK
   const approval = { approvalPolicy: 'on-request', approvalsReviewer: m === 'auto_review' ? 'auto_review' : 'user' }
-  const readOnly = m === 'read_only'
+  const w = m === 'auto_review' ? own : codexWorkspaceWrite(null)
+  const sandboxPolicy = m === 'read_only' ? { type: 'readOnly' } : { type: 'workspaceWrite', ...w, writableRoots: [...folders.slice(1), ...w.writableRoots] }
   return {
-    thread: { ...approval, sandbox: readOnly ? 'read-only' : 'workspace-write' },
-    turn: { ...approval, sandboxPolicy: readOnly ? { type: 'readOnly' } : { type: 'workspaceWrite', writableRoots: folders.slice(1) } }
+    thread: { ...approval, sandbox: m === 'read_only' ? 'read-only' : 'workspace-write' },
+    turn: { ...approval, sandboxPolicy }
   }
 }
 
@@ -32,6 +53,11 @@ const BACKGROUND_FEATURES_OFF = [
   'multi_agent', 'multi_agent_v2', 'apps', 'plugins', 'remote_plugin', 'image_generation', 'browser_use',
   'browser_use_external', 'computer_use', 'in_app_browser', 'tool_suggest', 'goals', 'hooks'
 ]
+
+export function codexPrompt(input: EngineInput): string {
+  if (isBackgroundRun(input)) return composePrompt(input)
+  return composePrompt({ ...input, cordInstructions: `${input.cordInstructions}\nCreate, edit, move and delete text files with apply_patch, not with shell commands or scripts. The user can only see changes made with apply_patch.` })
+}
 
 export function codexThreadConfig(input: Pick<EngineInput, 'allowedTools' | 'mcp' | 'folders'>): Json {
   const background = isBackgroundRun(input)
@@ -62,27 +88,41 @@ export function codexModel(m: Json, configured: unknown): EngineModel {
   }
 }
 
+const HELPER_REST_MS = 300
+
 export interface CodexDriverOptions {
   dataDir: string
   pids: PidRegistry
+  appVersion: string
   binary?: string | null
+  replyLimitMs?: number
+  stopLimitMs?: number
   onRaw?: (message: { method: string; params: Json; id?: number | string }) => void
 }
 
 export function createCodexDriver(options: CodexDriverOptions): EngineDriver {
-  const binary = () => (options.binary === undefined ? findBinary('codex') : options.binary)
+  const binary = async () => (options.binary === undefined ? locateBinary('codex') : options.binary)
   const emptyDir = join(options.dataDir, 'engine-cwd', 'codex')
   let connection: CodexConnection | null = null
   let loaded = new Map<string, string | null>()
+  const helpersOf = new Map<string, Set<string>>()
+  let turns = new Map<string, string>()
+  let busy = 0
   let capabilities: Promise<EngineCapabilities> | null = null
 
-  async function connect(): Promise<CodexConnection> {
-    const file = binary()
+  async function connect(forTurn = false): Promise<CodexConnection> {
+    const file = await binary()
     if (!file) throw new NotInstalled()
+    if (forTurn && connection && (!connection.alive || (connection.idle && busy === 0 && connection.path !== cleanEnv().PATH))) await connection.close()
     if (!connection || !connection.alive) {
       mkdirSync(emptyDir, { recursive: true })
-      connection = new CodexConnection(file, emptyDir, options.pids)
+      connection = new CodexConnection(file, emptyDir, options.pids, { version: options.appVersion, replyLimitMs: options.replyLimitMs ?? 15_000, inUse: () => busy > 0 })
       loaded = new Map()
+      const running = (turns = new Map<string, string>())
+      connection.onNotification((method, params) => {
+        if (method === 'turn/started') running.set(String(params.threadId), String((params.turn as Json | undefined)?.id))
+        if (method === 'turn/completed') running.delete(String(params.threadId))
+      })
     }
     await connection.ready
     return connection
@@ -144,17 +184,30 @@ export function createCodexDriver(options: CodexDriverOptions): EngineDriver {
 
     const run = async () => {
       try {
-        conn = await connect()
+        conn = await connect(true)
       } catch (error) {
         return fail(error instanceof NotInstalled ? 'not_installed' : 'crashed', String(error))
       }
-      const account = await conn.request('account/read', { refreshToken: false }).catch(() => null)
-      if (!account?.account) return fail('not_logged_in', 'codex is not logged in')
+      busy += 1
+      const free = events.whenEnded.then(() => (busy -= 1))
+      const using = conn
+      const hung = async (error: NoReply) => {
+        fail('crashed', String(error))
+        await free
+        if (busy === 0) void using.close()
+      }
+      const account = await conn.request('account/read', { refreshToken: false }).catch((error: Error) => error)
+      if (account instanceof NoReply) return hung(account)
+      if (account instanceof Error) return fail('crashed', String(account))
+      if (!account.account) return fail('not_logged_in', 'codex is not logged in')
       if (stopRequested) return fail('crashed', 'stopped before start')
 
       const cwd = input.folders[0] ?? emptyDir
       mkdirSync(cwd, { recursive: true })
-      const settings = codexTurnSettings(input.approvalMode, input.folders)
+      const own = await conn.request('config/read', {}).then((r) => codexWorkspaceWrite(r.config), (error: Error) => (error instanceof NoReply ? error : undefined))
+      if (own instanceof NoReply) return hung(own)
+      if (stopRequested) return fail('crashed', 'stopped before start')
+      const settings = codexTurnSettings(input.approvalMode, input.folders, own)
       const threadConfig = codexThreadConfig(input)
       const token = input.mcp?.token ?? null
       let threadId: string
@@ -176,21 +229,34 @@ export function createCodexDriver(options: CodexDriverOptions): EngineDriver {
       }
       loaded.set(threadId, token)
       events.push({ type: 'session', sessionId: threadId })
-      const m = new CodexMapper(threadId)
+      const helpers = helpersOf.get(threadId) ?? new Set<string>()
+      helpersOf.set(threadId, helpers)
+      const m = new CodexMapper(threadId, { cwd, read: readText }, helpers, turns)
+      const mark = markRepeats()
       mapper = m
       m.stopRequested = stopRequested
 
       cleanups.push(
+        () => clearTimeout(quiet),
         conn.onNotification((method, params) => {
           if (method === 'account/rateLimits/updated') return finish(m.notification(method, params))
-          if (params.threadId !== threadId) return
+          if (m.helps(params.threadId)) {
+            finish(m.helperNotification(method, params))
+            if (method === 'turn/started' && stopRequested) void stopHelpers()
+            return settle()
+          }
+          if (params.threadId !== threadId) {
+            if (method === 'turn/started' && !loaded.has(String(params.threadId))) void adopt(m, String(params.threadId))
+            return
+          }
           options.onRaw?.({ method, params })
           if (turnId && typeof params.turnId === 'string' && params.turnId !== turnId) return
           if (method === 'turn/completed' && turnId && (params.turn as Json | undefined)?.id !== turnId) return
           finish(m.notification(method, params))
+          settle()
         }),
         conn.onRequest((id, method, params) => {
-          if (params.threadId !== threadId) return false
+          if (params.threadId !== threadId && !m.helps(params.threadId)) return false
           options.onRaw?.({ method, params, id })
           if (!CODEX_APPROVAL_METHODS.has(method)) {
             conn?.respondError(id, 'Cord does not support this request')
@@ -202,7 +268,7 @@ export function createCodexDriver(options: CodexDriverOptions): EngineDriver {
           }
           const requestId = String(id)
           pending.set(requestId, { id, method, params })
-          events.push({ type: 'approval_request', request: approvalFromCodex(requestId, method, params) })
+          events.push({ type: 'approval_request', request: mark(m.approval(requestId, method, params)) })
           return true
         }),
         conn.onExit((detail) => finish(m.connectionLost(detail)))
@@ -212,7 +278,7 @@ export function createCodexDriver(options: CodexDriverOptions): EngineDriver {
       try {
         const r = await conn.request('turn/start', {
           threadId,
-          input: [{ type: 'text', text: composePrompt(input), text_elements: [] }],
+          input: [{ type: 'text', text: codexPrompt(input), text_elements: [] }],
           model: input.model,
           ...(effort ? { effort } : {}),
           cwd,
@@ -226,6 +292,25 @@ export function createCodexDriver(options: CodexDriverOptions): EngineDriver {
     }
     void run()
 
+    let quiet: ReturnType<typeof setTimeout> | undefined
+    const settle = () => {
+      clearTimeout(quiet)
+      if (mapper?.waiting) quiet = setTimeout(() => finish(mapper?.close() ?? []), HELPER_REST_MS)
+    }
+
+    const adopt = async (m: CodexMapper, id: string) => {
+      const thread = (await conn?.request('thread/read', { threadId: id, includeTurns: false }).catch(() => null))?.thread as Json | undefined
+      const parent = thread?.parentThreadId
+      if (m.finished || (parent !== m.threadId && !m.helps(parent))) return
+      m.helpers.add(id)
+      if (stopRequested) void stopHelpers()
+      settle()
+    }
+
+    const stopHelpers = async () => {
+      await Promise.all((mapper?.working ?? []).map(([threadId, turnId]) => conn?.request('turn/interrupt', { threadId, turnId }).catch(() => {})))
+    }
+
     return {
       events,
       async stop() {
@@ -233,15 +318,13 @@ export function createCodexDriver(options: CodexDriverOptions): EngineDriver {
         if (mapper) mapper.stopRequested = true
         for (const { id, method, params } of pending.values()) conn?.respond(id, codexApprovalResult(method, params, false))
         pending.clear()
-        if (conn && mapper && turnId) await conn.request('turn/interrupt', { threadId: mapper.threadId, turnId }).catch(() => {})
-        const ended = await Promise.race([
-          (async () => {
-            for await (const _ of drainUntilEnd(events)) void _
-            return true
-          })(),
-          new Promise<boolean>((r) => setTimeout(() => r(false), 10000))
-        ])
-        if (!ended && conn) await conn.close()
+        const halt = async () => {
+          if (conn && mapper && turnId) await conn.request('turn/interrupt', { threadId: mapper.threadId, turnId }).catch(() => {})
+          await stopHelpers()
+          await events.whenEnded
+        }
+        if (!(await within(halt(), options.stopLimitMs ?? 10_000))) await conn?.close()
+        if (!events.isEnded) fail('crashed', 'stopped')
       },
       async respondApproval(requestId: string, decision: ApprovalDecision) {
         const p = pending.get(requestId)
@@ -261,25 +344,26 @@ export function createCodexDriver(options: CodexDriverOptions): EngineDriver {
     },
 
     async status(): Promise<EngineStatus> {
-      const file = binary()
+      const file = await binary()
       if (!file) return { engine: 'codex', installed: false, version: null, loggedIn: false, plan: null }
-      const version = (await runText(file, ['--version'], cleanEnv()))?.trim().split(/\s+/).at(-1) ?? null
-      try {
-        const conn = await connect()
-        const r = await conn.request('account/read', { refreshToken: false })
-        const account = r.account as Json | null | undefined
-        return { engine: 'codex', installed: true, version, loggedIn: !!account, plan: typeof account?.planType === 'string' ? account.planType : null }
-      } catch {
-        return { engine: 'codex', installed: true, version, loggedIn: false, plan: null }
-      }
+      const [version, account] = await Promise.all([
+        runText(file, ['--version'], cleanEnv()),
+        connect().then((conn) => conn.request('account/read', { refreshToken: false })).then((r) => r.account as Json | null | undefined, () => null)
+      ])
+      return { engine: 'codex', installed: true, version: version?.trim().split(/\s+/).at(-1) ?? null, loggedIn: !!account, plan: typeof account?.planType === 'string' ? account.planType : null }
     },
 
     async login(openUrl): Promise<LoginSession> {
       const conn = await connect()
-      const r = await conn.request('account/login/start', { type: 'chatgpt' })
-      const loginId = String(r.loginId)
       let resolveDone: (v: { ok: boolean }) => void = () => {}
       const done = new Promise<{ ok: boolean }>((resolve) => (resolveDone = resolve))
+      busy += 1
+      void done.then(() => (busy -= 1))
+      const r = await conn.request('account/login/start', { type: 'chatgpt' }).catch((error: unknown) => {
+        resolveDone({ ok: false })
+        throw error
+      })
+      const loginId = String(r.loginId)
       const off = conn.onNotification((method, params) => {
         if (method !== 'account/login/completed' || (params.loginId && params.loginId !== loginId)) return
         off()
@@ -318,10 +402,3 @@ export function createCodexDriver(options: CodexDriverOptions): EngineDriver {
 }
 
 class NotInstalled extends Error {}
-
-async function* drainUntilEnd(queue: AsyncQueue<EngineEvent>): AsyncGenerator<void> {
-  while (!queue.isEnded) {
-    await new Promise((r) => setTimeout(r, 50))
-    yield
-  }
-}

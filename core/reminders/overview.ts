@@ -8,7 +8,7 @@ import { localDate } from '../assistant/instructions.js'
 import { assistantId, getConversation } from '../db/conversations.js'
 import { getCustomInstructions } from '../db/user.js'
 import { shortDate } from '../db/work-item.js'
-import { getWorkspace, readWorkspaces } from '../db/workspace-data.js'
+import { getWorkspace, readWorkspaces, workspaceOf } from '../db/workspace-data.js'
 import { overviewPrompt, parseOverview } from './model.js'
 
 export interface OverviewJob {
@@ -144,9 +144,7 @@ export function createOverviewStore(db: Database.Database, deps: CoreDeps, notif
   }
 
   function invalidateItem(id: string) {
-    const row = db.prepare<[string], { workspaceId: string }>('SELECT workspaceId FROM work_item WHERE id = ?').get(id)
-    if (!row) throw new Error('CORE_WORK_ITEM_NOT_FOUND')
-    return invalidate(getWorkspace(db, row.workspaceId))
+    return invalidate(getWorkspace(db, workspaceOf(db, id)))
   }
 
   const pending = db.prepare<[string], OverviewJob>(`

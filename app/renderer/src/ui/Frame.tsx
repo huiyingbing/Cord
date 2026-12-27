@@ -1,12 +1,12 @@
 import { useRef, useState, type PointerEvent, type ReactNode } from 'react'
 import { dragPane } from '../lib/panes.js'
-import { assistantNews, sessionNews, shownItem, useStore, useT } from '../lib/store.js'
+import { leftNews, sessionNews, shownItem, useStore, useT } from '../lib/store.js'
 import { SideIcon } from './icons.js'
 
 export function PaneToggle({ side }: { side: 'left' | 'right' }) {
   const t = useT()
   const open = useStore((s) => (side === 'left' ? s.panes.leftOpen : !!shownItem(s)))
-  const news = useStore(side === 'left' ? assistantNews : sessionNews) && !open
+  const news = useStore(side === 'left' ? leftNews : sessionNews) && !open
   return (
     <button
       className="pane-toggle h-plain"
@@ -19,7 +19,9 @@ export function PaneToggle({ side }: { side: 'left' | 'right' }) {
   )
 }
 
-export const Lights = () => <span className="lights" aria-hidden="true" />
+export function Lights() {
+  return useStore((s) => s.fullScreen) ? null : <span className="lights" aria-hidden="true" />
+}
 
 export function CenterBar({ children }: { children?: ReactNode }) {
   const inSettings = useStore((s) => s.page.kind === 'settings')

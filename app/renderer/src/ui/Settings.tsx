@@ -3,22 +3,26 @@ import type { WorkDefaultPatch } from '../../../../contracts/conversation.js'
 import type { EngineId, QuotaWindow } from '../../../../contracts/engine.js'
 import type { UiLanguage } from '../../../../contracts/i18n.js'
 import type { UpdateResult } from '../../../shared/ipc.js'
+import { INSTRUCTIONS_MAX, USER_NAME_MAX } from '../../../shared/limits.js'
 import type { TextKey } from '../i18n/index.js'
 import markUrl from '../assets/cord-mark.svg'
 import { call } from '../lib/api.js'
 import { actualApproval, approvalDesc, approvalLabel, approvalModes } from '../lib/approval.js'
+import { useCaps, useCapsAgain } from '../lib/caps.js'
 import { explain } from '../lib/errors.js'
 import { workDefault } from '../lib/defaults.js'
 import { actualEffort, effortsOf, keepEffort } from '../lib/effort.js'
 import { readAvatar, type AvatarProblem } from '../lib/avatar.js'
+import { KEYS } from '../lib/keys.js'
 import { useNow } from '../lib/now.js'
 import { pickerNote } from '../lib/picker.js'
 import { limits, percentUsed, planName, quotaNote, resetText } from '../lib/quota.js'
-import { ENGINES, engineName, goAssistant, initial, modelLabel, tildePath, useStore, useT, type SettingsTab } from '../lib/store.js'
+import { ENGINES, engineName, goAssistant, tildePath, useChanges, useModelLabel, useStore, useT, type SettingsTab } from '../lib/store.js'
+import { keepAdded } from '../lib/text.js'
 import { AgentLogo } from './AgentLogo.js'
 import { optionLabel } from './Composer.js'
 import { DataPage } from './DataPage.js'
-import { SearchIcon } from './icons.js'
+import { FolderIcon, SearchIcon } from './icons.js'
 import { UserFace } from './UserFace.js'
 
 const GROUPS: { label: TextKey; tabs: SettingsTab[] }[] = [
@@ -27,7 +31,6 @@ const GROUPS: { label: TextKey; tabs: SettingsTab[] }[] = [
   { label: 'set.group.cord', tabs: ['data', 'about'] }
 ]
 const LANGUAGES: UiLanguage[] = ['zh', 'en']
-const INSTR_LIMIT = 1500
 
 export function SettingsNav({ tab }: { tab: SettingsTab }) {
   const t = useT()
@@ -44,7 +47,7 @@ export function SettingsNav({ tab }: { tab: SettingsTab }) {
           if (useStore.getState().page.kind === 'assistant') goAssistant()
         }}
       >
-        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#14161A" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--ink)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
           <path d="M15 18l-6-6 6-6" />
         </svg>
         {t('set.back')}
@@ -202,7 +205,7 @@ function NameCard() {
         {t('set.name')}
         <input
           value={name}
-          maxLength={100}
+          maxLength={USER_NAME_MAX}
           placeholder={t('set.name.placeholder')}
           onChange={(e) => {
             setName(e.target.value)
@@ -316,7 +319,7 @@ const drafts: { instr?: { text: string; saved: string }; memory?: { text: string
 function NoteEditor({ kind }: { kind: 'instr' | 'memory' }) {
   const t = useT()
   const spec = NOTE[kind]
-  const tick = useStore((s) => s.tick)
+  const changed = useChanges('memory')
   const [note, setNote] = useState<{ text: string; saved: string } | null>(drafts[kind] ?? null)
   const latest = useRef(note)
   latest.current = note
@@ -332,7 +335,7 @@ function NoteEditor({ kind }: { kind: 'instr' | 'memory' }) {
       live = false
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tick, spec])
+  }, [changed, spec])
 
   if (!note) return error ? <div className="inline-error">{error}</div> : null
   const { text, saved } = note
@@ -348,8 +351,7 @@ function NoteEditor({ kind }: { kind: 'instr' | 'memory' }) {
     try {
       let next = text
       if (kind === 'memory') {
-        const now = await call('memory.get', undefined)
-        if (now !== saved && now.startsWith(saved)) next = [text.trimEnd(), now.slice(saved.length).trim()].filter(Boolean).join('\n')
+        next = keepAdded(text, saved, await call('memory.get', undefined))
       }
       await call(spec.set, { text: next })
       edit({ text: next, saved: next })
@@ -362,12 +364,12 @@ function NoteEditor({ kind }: { kind: 'instr' | 'memory' }) {
     <>
       <div className="set-card note">
         <label htmlFor={`note-${kind}`}>{t(spec.label)}</label>
-        <textarea id={`note-${kind}`} rows={8} value={text} maxLength={kind === 'instr' ? INSTR_LIMIT : undefined} placeholder={t(spec.placeholder)} onChange={(e) => edit({ text: e.target.value, saved })} />
+        <textarea id={`note-${kind}`} rows={8} value={text} maxLength={kind === 'instr' ? INSTRUCTIONS_MAX : undefined} placeholder={t(spec.placeholder)} onChange={(e) => edit({ text: e.target.value, saved })} />
         <div className="bottom">
-          <span className={`state ${dirty ? 'dirty' : ''}`} role="status">
+          <span className="state" role="status">
             {dirty ? t('set.unsaved') : saved ? t('set.saved') : t(spec.empty)}
           </span>
-          {kind === 'instr' && <span className="count">{t('set.instr.count', { n: text.length, max: INSTR_LIMIT })}</span>}
+          {kind === 'instr' && <span className="count">{t('set.instr.count', { n: text.length, max: INSTRUCTIONS_MAX })}</span>}
           <button className="btn-save h-primary" onClick={() => void save()}>
             {t('common.save')}
           </button>
@@ -401,16 +403,11 @@ function MainModel() {
   const t = useT()
   const conversation = useStore((s) => s.conversation)
   const engines = useStore((s) => s.engines)
-  const caps = useStore((s) => s.caps)
-  const loadCaps = useStore((s) => s.loadCaps)
   const [error, setError] = useState<string | null>(null)
   const config = conversation?.config
-  const engine = config?.engine
-  useEffect(() => {
-    if (engine && caps[engine] === undefined) void loadCaps(engine)
-  }, [engine, caps, loadCaps])
+  const current = useCaps(config?.engine)
+  const modelName = useModelLabel()
   if (!conversation || !config) return null
-  const current = caps[config.engine]
   const models = current?.models ?? []
   const efforts = effortsOf(current, config.model)
 
@@ -425,7 +422,8 @@ function MainModel() {
   }
   async function pickEngine(next: EngineId) {
     if (next === config!.engine) return
-    const c = caps[next] ?? (await loadCaps(next))
+    const s = useStore.getState()
+    const c = s.caps[next] ?? (await s.loadCaps(next))
     const model = c?.defaultModel ?? c?.models[0]?.id
     if (!c || !model) return setError(pickerNote(t, engines?.find((e) => e.engine === next), c))
     await update({ engine: next, model, effort: null, approvalMode: c.defaultApprovalMode })
@@ -452,7 +450,7 @@ function MainModel() {
         <label>
           {t('set.model')}
           <select value={config.model} onChange={(e) => void update({ model: e.target.value, effort: keepEffort(current, e.target.value, config.effort) })}>
-            {!models.some((m) => m.id === config.model) && <option value={config.model}>{modelLabel(useStore.getState(), config.engine, config.model)}</option>}
+            {!models.some((m) => m.id === config.model) && <option value={config.model}>{modelName(config.engine, config.model)}</option>}
             {models.map((m) => (
               <option key={m.id} value={m.id}>
                 {m.label}
@@ -535,16 +533,11 @@ function QuotaCard({ engine }: { engine: EngineId }) {
 
 function WorkModel({ engine }: { engine: EngineId }) {
   const t = useT()
-  const caps = useStore((s) => s.caps[engine])
-  const loadCaps = useStore((s) => s.loadCaps)
+  const caps = useCaps(engine)
+  useCapsAgain(engine)
+  const modelName = useModelLabel()
   const saved = useStore((s) => s.settings?.workDefaults[engine])
   const [error, setError] = useState<string | null>(null)
-  useEffect(() => {
-    if (caps === undefined) void loadCaps(engine)
-  }, [engine, caps, loadCaps])
-  useEffect(() => {
-    if (caps === null) void loadCaps(engine)
-  }, [])
   if (caps === undefined) return null
   const value = workDefault(engine, caps)
   const efforts = effortsOf(caps, value.model)
@@ -563,7 +556,7 @@ function WorkModel({ engine }: { engine: EngineId }) {
         <div className="work-model">
           <span>{t('set.workModel')}</span>
           <select aria-label={t('set.workModel')} value={value.model} onChange={(e) => void save({ model: e.target.value, effort: keepEffort(caps, e.target.value, value.effort) })}>
-            {!caps.models.some((m) => m.id === value.model) && <option value={value.model}>{modelLabel(useStore.getState(), engine, value.model)}</option>}
+            {!caps.models.some((m) => m.id === value.model) && <option value={value.model}>{modelName(engine, value.model)}</option>}
             {caps.models.map((m) => (
               <option key={m.id} value={m.id}>
                 {m.label}
@@ -610,9 +603,7 @@ function Folders() {
         <h2>{t('set.folders')}</h2>
         {workspaces.map(({ workspace }) => (
           <div key={workspace.id} className="folder-row">
-            <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#14161A" strokeWidth="1.8" strokeLinejoin="round">
-              <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
-            </svg>
+            <FolderIcon size={18} />
             <span className="texts">
               <span className="name">{tildePath(home, workspace.folder)}</span>
               <span className="sub">{workspace.name}</span>
@@ -624,7 +615,7 @@ function Folders() {
       <div className="set-card slim">
         <div className="set-row">
           <span className="texts">
-            <span className="strong">{t('set.ask')}</span>
+            <span>{t('set.ask')}</span>
             <span className="sub">{t('set.ask.note')}</span>
           </span>
           <span className="follow">{t('set.ask.value')}</span>
@@ -635,10 +626,10 @@ function Folders() {
 }
 
 const SHORTCUTS = [
-  ['left.search', '⌘K'],
-  ['set.key.assistant', '⌘1'],
-  ['set.key.new', '⌘N'],
-  ['left.settings', '⌘,']
+  ['left.search', KEYS.search],
+  ['set.key.assistant', KEYS.assistant],
+  ['set.key.new', KEYS.new],
+  ['left.settings', KEYS.settings]
 ] as const satisfies readonly (readonly [TextKey, string])[]
 
 let checked: { found: UpdateResult; opened: boolean } | null = null

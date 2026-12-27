@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { autoFolder, freeFolder, type PlanConfig, type PlanItem } from '../../../../contracts/workspace.js'
 import { call } from '../lib/api.js'
+import { useAllCaps } from '../lib/caps.js'
+import { toValue } from '../lib/dates.js'
 import { isEscape, onBackdrop } from '../lib/dismiss.js'
 import { explain, failKey } from '../lib/errors.js'
 import { workDefault } from '../lib/defaults.js'
@@ -8,7 +10,7 @@ import { nameTaken } from '../lib/names.js'
 import { firstReady } from '../lib/picker.js'
 import { tidied } from '../lib/text.js'
 import { attempt, ENGINES, tildePath, useStore, useT } from '../lib/store.js'
-import { DueField, toValue } from './DatePicker.js'
+import { DueField } from './DatePicker.js'
 import { CloseIcon } from './icons.js'
 import { ModelField } from './ModelCard.js'
 
@@ -81,12 +83,9 @@ export function ConfigCardHost() {
 }
 
 function NewWorkspaceCard({ onClose }: { onClose(): void }) {
-  const caps = useStore((s) => s.caps)
+  const caps = useAllCaps()
   const engines = useStore((s) => s.engines)
   const defaultFolder = useStore((s) => s.settings?.defaultFolder ?? null)
-  useEffect(() => {
-    for (const engine of ENGINES) if (caps[engine] === undefined) void useStore.getState().loadCaps(engine)
-  }, [caps])
   const ready = useRef(false)
   if (ENGINES.every((e) => caps[e] !== undefined)) ready.current = true
   if (!defaultFolder || !ready.current) return null
@@ -137,7 +136,7 @@ function ConfigCard({ initial: given, origin, existing, isNew, own, expired = fa
   const workspaces = useStore((s) => s.workspaces)
   const home = useStore((s) => s.home)
   const defaultFolder = useStore((s) => s.settings?.defaultFolder ?? null)
-  const caps = useStore((s) => s.caps)
+  const caps = useAllCaps()
   const [config, setConfig] = useState(initial)
   const [picked, setPicked] = useState<string[]>([])
   const [folderChosen, setFolderChosen] = useState(false)
@@ -146,9 +145,6 @@ function ConfigCard({ initial: given, origin, existing, isNew, own, expired = fa
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const nameRef = useRef<HTMLInputElement>(null)
 
-  useEffect(() => {
-    for (const engine of ENGINES) if (caps[engine] === undefined) void useStore.getState().loadCaps(engine)
-  }, [caps])
   useEffect(() => nameRef.current?.focus(), [])
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -253,7 +249,6 @@ function ConfigCard({ initial: given, origin, existing, isNew, own, expired = fa
               {t('cfg.name')}
               <input
                 ref={nameRef}
-                className="cfg-name"
                 value={config.name}
                 onChange={(e) => {
                   const name = e.target.value
@@ -308,12 +303,12 @@ function ConfigCard({ initial: given, origin, existing, isNew, own, expired = fa
                   <DueField label={t('cfg.rowDue', { n })} value={item.due} onChange={(due) => setItem(item.key, { due })} />
                   <div className="cfg-actions">
                     <button className="h-plain" aria-label={t('cfg.rowUp', { n })} disabled={index === 0} onClick={() => move(index, -1)}>
-                      <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#14161A" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--ink)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                         <path d="M12 19V5M6 11l6-6 6 6" />
                       </svg>
                     </button>
                     <button className="h-plain" aria-label={t('cfg.rowDown', { n })} disabled={index === config.items.length - 1} onClick={() => move(index, 1)}>
-                      <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#14161A" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--ink)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                         <path d="M12 5v14M6 13l6 6 6-6" />
                       </svg>
                     </button>

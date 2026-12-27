@@ -8,6 +8,7 @@ import { BACKUP_INVALID } from '../../contracts/backup.js'
 import { CORE_DB_FILENAME } from '../../contracts/core.js'
 import { inspectBackup, listBackups, restoreBackup } from '../../core/index.js'
 import { createBackupPicker } from './data.js'
+import { watchFullScreen } from './full-screen.js'
 import { registerIpc, type Handlers } from './ipc.js'
 import { pickLanguage } from './language.js'
 import { setMenu } from './menu.js'
@@ -41,6 +42,7 @@ function createWindow(): void {
   })
   mainWindow = win
   win.once('ready-to-show', () => win.show())
+  watchFullScreen(win, (on) => send({ type: 'fullScreen', on }))
   let reloadedAt = 0
   win.webContents.on('render-process-gone', (_event, { reason }) => {
     if (reason === 'clean-exit' || Date.now() - reloadedAt < 10_000) return
@@ -124,7 +126,7 @@ void app.whenReady().then(async () => {
   }
 
   const appHandlers: Pick<Handlers, AppMethods> = {
-    'app.getInfo': () => ({ version: app.getVersion(), language: prefs.language(), home: app.getPath('home'), panes: prefs.panes(), folded: prefs.folded(), modelNames: prefs.modelNames(), dataError }),
+    'app.getInfo': () => ({ version: app.getVersion(), language: prefs.language(), home: app.getPath('home'), panes: prefs.panes(), folded: prefs.folded(), modelNames: prefs.modelNames(), fullScreen: mainWindow?.isFullScreen() ?? false, dataError }),
     'app.setLanguage': ({ language }) => {
       prefs.setLanguage(language)
       setMenu(language)

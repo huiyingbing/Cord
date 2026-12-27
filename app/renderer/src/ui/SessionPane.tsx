@@ -1,37 +1,39 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { Activity, Artifact, WorkItem, WorkspaceView } from '../../../../contracts/workspace.js'
-import type { TextKey } from '../i18n/index.js'
+import { memo, useEffect, useRef, useState } from 'react'
+import type { Artifact, WorkItem, WorkspaceView } from '../../../../contracts/workspace.js'
 import markUrl from '../assets/cord-mark.svg'
 import { call } from '../lib/api.js'
+import { useCaps } from '../lib/caps.js'
+import { dateLabel, whenLabel } from '../lib/dates.js'
 import { useDismiss } from '../lib/dismiss.js'
 import { actualEffort } from '../lib/effort.js'
 import { explain } from '../lib/errors.js'
+import { actorName, sizeLabel, STATUS_TONE } from '../lib/labels.js'
 import { queuedChars } from '../lib/limit.js'
-import { engineName, modelLabel, useStore, useT, type T } from '../lib/store.js'
+import { recordRows, type RecordView } from '../lib/order.js'
+import { engineName, useChanges, useModelLabel, useStore, useT } from '../lib/store.js'
+import { useTalk } from '../lib/talk.js'
 import { AgentLogo } from './AgentLogo.js'
 import { Composer, optionLabel } from './Composer.js'
-import { dateLabel } from './DatePicker.js'
 import { EditDialog } from './EditDialog.js'
 import { PaneToggle } from './Frame.js'
 import { EditIcon, FileIcon } from './icons.js'
-import { Timeline } from './Timeline.js'
-import { recordRows, type RecordView } from './Summary.js'
+import { OnceButton } from './OnceButton.js'
+import { SendingRow, Timeline } from './Timeline.js'
 import { UserFace } from './UserFace.js'
-import { STATUS_TONE } from './WorkspaceList.js'
 
 const TABS = ['chat', 'outputs', 'info'] as const
 
-export function whenLabel(t: T, at: number, now = Date.now()): string {
-  const d = new Date(at)
-  const hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
-  const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime()
-  const diff = Math.round((day(new Date(now)) - day(d)) / 86_400_000)
-  if (diff === 0) return t('time.today', { hm })
-  if (diff === 1) return t('time.yesterday', { hm })
-  return t('time.date', { date: t('date.short', { m: d.getMonth() + 1, d: d.getDate(), w: t(`week.${d.getDay()}` as TextKey) }), hm })
+export function SessionPane() {
+  const t = useT()
+  const width = useStore((s) => s.panes.right)
+  return (
+    <aside className="pane pane-right session" style={{ flexBasis: width }} aria-label={t('session.label')}>
+      <SessionBody />
+    </aside>
+  )
 }
 
-export function SessionPane() {
+const SessionBody = memo(function SessionBody() {
   const t = useT()
   const session = useStore((s) => s.session)
   const view = useStore((s) => s.sessionView)
@@ -39,8 +41,7 @@ export function SessionPane() {
   const editing = useStore((s) => s.editing)
   const workspaces = useStore((s) => s.workspaces)
   const found = findItem(workspaces, session?.workItemId)
-  const width = useStore((s) => s.panes.right)
-  useStore((s) => s.caps)
+  const modelName = useModelLabel()
   if (!session || !view || !found) return null
   const { item } = found
   const config = view.conversation.config
@@ -48,7 +49,7 @@ export function SessionPane() {
   const tone = STATUS_TONE[item.status]
 
   return (
-    <aside className="pane pane-right session" style={{ flexBasis: width }} aria-label={t('session.label')}>
+    <>
       <header className="s-head">
         <div className="s-title-row">
           <Members engine={config.engine} />
@@ -76,12 +77,12 @@ export function SessionPane() {
         </div>
       </header>
       {tab === 'chat' && <ChatTab key={item.id} workItemId={item.id} />}
-      {tab === 'outputs' && <OutputsTab item={item} artifacts={view.artifacts} />}
-      {tab === 'info' && <InfoTab item={item} items={found.view.items} workspaceId={found.view.workspace.id} artifacts={view.artifacts} />}
+      {tab === 'outputs' && <OutputsTab key={item.id} item={item} artifacts={view.artifacts} />}
+      {tab === 'info' && <InfoTab key={item.id} item={item} items={found.view.items} workspaceId={found.view.workspace.id} artifacts={view.artifacts} />}
       {editing === item.id && <EditDialog item={item} workspace={found.view} onClose={() => useStore.getState().set({ editing: null })} />}
-    </aside>
+    </>
   )
-}
+})
 
 function Members({ engine }: { engine: WorkItem['engine'] }) {
   const t = useT()
@@ -137,85 +138,38 @@ function findItem(workspaces: WorkspaceView[], id: string | undefined) {
   return null
 }
 
-function modelName(engine: WorkItem['engine'], model: string): string {
-  return modelLabel(useStore.getState(), engine, model)
-}
-
 function ChatTab({ workItemId }: { workItemId: string }) {
   const t = useT()
   const view = useStore((s) => s.sessionView)
-  const [error, setError] = useState<string | null>(null)
-  const listRef = useRef<HTMLDivElement>(null)
-  const stick = useRef(true)
-
-  useLayoutEffect(() => {
-    const el = listRef.current
-    if (el && stick.current) el.scrollTop = el.scrollHeight
-  })
-  const opened = !!view
-  useEffect(() => {
-    const el = listRef.current
-    if (!el) return
-    const watch = new ResizeObserver(() => {
-      if (stick.current) el.scrollTop = el.scrollHeight
-    })
-    watch.observe(el)
-    return () => watch.disconnect()
-  }, [opened])
-
-  async function act(action: () => Promise<unknown>): Promise<boolean> {
-    setError(null)
-    try {
-      await action()
-      return true
-    } catch (e) {
-      setError(explain(t, e))
-      return false
-    }
-  }
-
+  const { list, shown, act, send, sending, error, setError } = useTalk(view)
   if (!view) return null
-  const conversationId = view.conversation.id
   return (
     <>
-      <div
-        className="s-messages"
-        ref={listRef}
-        onScroll={(e) => {
-          const el = e.currentTarget
-          stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40
-        }}
-      >
-        <Timeline view={view} act={act} variant="session" />
+      <div className="s-messages" ref={list.ref} onScroll={list.onScroll}>
+        <Timeline view={view} shown={shown} act={act} variant="session" />
+        {sending.map((x) => (
+          <SendingRow {...x} key={x.key} variant="session" />
+        ))}
       </div>
       <Composer
-        key={conversationId}
+        key={view.conversation.id}
         variant="session"
         conversation={view.conversation}
         workItemId={workItemId}
-        onSend={(text, refs) => {
-          stick.current = true
-          return act(() => call('message.send', { conversationId, text, refs }))
-        }}
+        onSend={send}
         error={error}
         setError={setError}
         queuedChars={queuedChars(view)}
         quick={
           view.runs.at(-1)?.status === 'stopped' ? (
-            <button className="h-white" onClick={() => void act(() => call('message.send', { conversationId, text: t('run.continue') }))}>
+            <OnceButton className="h-white" go={() => send(t('run.continue'))}>
               {t('run.continue')}
-            </button>
+            </OnceButton>
           ) : undefined
         }
       />
     </>
   )
-}
-
-export function sizeLabel(t: T, size: number | null): string {
-  if (size === null) return t('outputs.missing')
-  if (size < 1024 * 1024) return t('outputs.kb', { n: Math.max(1, Math.round(size / 1024)) })
-  return t('outputs.mb', { n: (size / 1024 / 1024).toFixed(1) })
 }
 
 function OutputsTab({ item, artifacts }: { item: WorkItem; artifacts: Artifact[] }) {
@@ -276,18 +230,12 @@ function OutputsTab({ item, artifacts }: { item: WorkItem; artifacts: Artifact[]
   )
 }
 
-function actorName(t: T, actor: Activity['actor']): string {
-  if (actor === 'user') return t('left.you')
-  if (actor === 'assistant') return t('left.assistant')
-  return engineName(t, actor)
-}
-
 function InfoTab({ item, items, workspaceId, artifacts }: { item: WorkItem; items: WorkItem[]; workspaceId: string; artifacts: Artifact[] }) {
   const t = useT()
-  const caps = useStore((s) => s.caps)
-  const tick = useStore((s) => s.tick)
+  const caps = useCaps(item.engine)
+  const modelName = useModelLabel()
+  const changed = useChanges('activity', 'work_item', 'workspace')
   const [acts, setActs] = useState<RecordView[]>([])
-  const stamp = `${item.title}|${item.status}|${item.engine}|${item.model}|${item.priority}|${item.start}|${item.due}|${item.description}|${item.dependsOn.join()}|${artifacts.length}`
 
   useEffect(() => {
     let live = true
@@ -298,10 +246,10 @@ function InfoTab({ item, items, workspaceId, artifacts }: { item: WorkItem; item
     return () => {
       live = false
     }
-  }, [workspaceId, item.id, stamp, tick])
+  }, [workspaceId, item.id, artifacts.length, changed])
 
   const model = modelName(item.engine, item.model)
-  const effort = actualEffort(caps[item.engine], item.model, item.effort)
+  const effort = actualEffort(caps, item.model, item.effort)
   const deps = item.dependsOn.map((id) => items.find((i) => i.id === id)?.title).filter(Boolean)
   const fields: [string, string][] = [
     [t('info.status'), t(`status.${item.status}`)],

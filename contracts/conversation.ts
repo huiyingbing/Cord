@@ -1,7 +1,7 @@
 // Conversations, messages, runs and file references.
 
 import { z } from 'zod'
-import { ApprovalRequest, EngineErrorKind, EngineId } from './engine.js'
+import { ApprovalRequest, EngineErrorKind, EngineId, FileChange, Step } from './engine.js'
 import { Artifact, Plan, Reminder, SentQuestion } from './workspace.js'
 
 export const MAX_MESSAGE_CHARS = 50_000
@@ -100,6 +100,9 @@ export const RunTool = z.object({
 })
 export type RunTool = z.infer<typeof RunTool>
 
+export const ChangedFile = FileChange.omit({ lines: true, omitted: true }).extend({ runId: z.string().min(1) })
+export type ChangedFile = z.infer<typeof ChangedFile>
+
 export const PendingApproval = z.object({
   runId: z.string().min(1),
   request: ApprovalRequest
@@ -111,6 +114,8 @@ export const ConversationView = z.object({
   messages: z.array(Message),
   runs: z.array(Run),
   tools: z.array(RunTool),
+  changedFiles: z.array(ChangedFile),
+  steps: z.array(Step),
   pendingApprovals: z.array(PendingApproval),
   plans: z.array(Plan),
   artifacts: z.array(Artifact),

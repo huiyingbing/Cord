@@ -156,6 +156,14 @@ export const SentQuestion = z.object({
 })
 export type SentQuestion = z.infer<typeof SentQuestion>
 
+export const ItemActivity = z.object({
+  workItemId: z.string().min(1),
+  running: z.boolean(),
+  waiting: z.boolean(),
+  news: z.number().int().nonnegative()
+})
+export type ItemActivity = z.infer<typeof ItemActivity>
+
 export const WorkspaceView = z.object({ workspace: Workspace, items: z.array(WorkItem), nextItemId: z.string().min(1).nullable() })
 export type WorkspaceView = z.infer<typeof WorkspaceView>
 

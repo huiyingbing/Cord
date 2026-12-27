@@ -3,18 +3,20 @@ import type { Run } from '../../contracts/conversation.js'
 import type { CoreApi, CoreChange, CoreDeps } from '../../contracts/core.js'
 import { workspaceNameKey, type MovePlace, type PlanConfig, type WorkItem, type WorkspaceView } from '../../contracts/workspace.js'
 import { dayDifference } from '../data/dates.js'
+import { recordDate } from '../data/signatures.js'
 import { insertUsage, planConfirmed } from '../data/usage.js'
 import { buildProposal, type Proposal } from '../mcp/proposal.js'
 import { createMainReminders } from '../reminders/main.js'
 import type { OverviewUpdates } from '../reminders/overview.js'
 import { assistantId, syncItemSession } from './conversations.js'
+import { insertActivity, insertAssistantMessage } from './entries.js'
 import { describeChanges, mergeSettings, toConfig, validateConfig } from './plan-config.js'
 import { replacePendingPlans } from './plan-replacement.js'
 import { getDefaultFolder, getWorkModelContext } from './settings.js'
 import { changeDueDate, editWorkItem, setWorkItemStatus } from './work-item.js'
 import { listProgress } from './work-results.js'
-import { getWorkspaceRecord, recordDate, saveWorkspaceRecord, signature } from './workspace-record.js'
-import { getPlan, getWorkspace, listActivity, readWorkspaces, writeConfig } from './workspace-data.js'
+import { getWorkspaceRecord, saveWorkspaceRecord, signature } from './workspace-record.js'
+import { getPlan, getWorkspace, listActivity, readWorkspaces, workspaceOf, writeConfig } from './workspace-data.js'
 
 type WorkspaceApi = Pick<CoreApi, 'listWorkspaces' | 'getWorkspace' | 'getWorkspaceConfig' | 'savePlanDraft'
   | 'applyPlan' | 'createWorkspace' | 'updateWorkspace' | 'updateWorkItem' | 'setWorkItemStatus'
@@ -100,9 +102,6 @@ export function createWorkspaceStore(
     }
     const edits = before ? describeChanges(before, config, deps.t) : []
     if (before && !edits.length) return before
-    const insertActivity = db.prepare(`
-      INSERT INTO activity (id, workspaceId, actor, text, createdAt) VALUES (?, ?, ?, ?, ?)
-    `)
     let archivedProgress = false
     if (before) {
       changes.push({ entity: 'plan', id: null })
@@ -115,7 +114,7 @@ export function createWorkspaceStore(
       for (const { id, title } of previous.values()) {
         for (const { author, text, createdAt } of listProgress(db, id)) {
           const summary = deps.t('activity.progressOfDeleted', { title, text })
-          insertActivity.run(deps.newId(), before.workspace.id, author, summary, createdAt)
+          insertActivity(db, deps, before.workspace.id, author, summary, createdAt)
           archivedProgress = true
         }
       }
@@ -131,14 +130,13 @@ export function createWorkspaceStore(
       saveWorkspaceRecord(db, workspaceId, lines.filter(Boolean).join('\n'), now)
       changes.push({ entity: 'workspace_record', id: workspaceId })
     }
-    const id = deps.newId()
     const text = before
       ? deps.t('activity.workspaceEdited', { changes: edits.join(deps.t('activity.separator')) })
       : deps.t(actor === 'user' ? 'activity.workspaceCreatedByUser' : 'activity.workspaceCreated',
         { name: config.name, count: config.items.length })
-    insertActivity.run(id, workspaceId, actor, text, now)
+    const activity = insertActivity(db, deps, workspaceId, actor, text, now)
     changes.push({ entity: 'workspace', id: workspaceId }, { entity: 'work_item', id: null },
-      { entity: 'activity', id: archivedProgress ? null : id })
+      archivedProgress ? { entity: 'activity', id: null } : activity)
     return getWorkspace(db, workspaceId)
   }
 
@@ -192,9 +190,10 @@ export function createWorkspaceStore(
         const { name, items } = config
         changes.push(insertUsage(db, deps, now, planConfirmed(db, plan, config), view.workspace.id))
         if (!before) recordCreation(changes, view, now)
-        reminders.addMessage(changes, plan.conversationId, before
+        const text = before
           ? deps.t('assistant.workspaceUpdated', { name })
-          : deps.t('assistant.workspaceCreated', { name, count: items.length, first: items[0]!.title }), now)
+          : deps.t('assistant.workspaceCreated', { name, count: items.length, first: items[0]!.title })
+        changes.push(insertAssistantMessage(db, deps, plan.conversationId, text, now))
         return view
       })
     },
@@ -249,12 +248,8 @@ export function createWorkspaceStore(
     moveWorkItem(id, targetId, place) {
       let refresh: string | undefined
       write(changes => {
-        const owner = db.prepare<[string], { workspaceId: string }>('SELECT workspaceId FROM work_item WHERE id = ?')
-        const source = owner.get(id)
-        const target = owner.get(targetId)
-        if (!source || !target) throw new Error('CORE_WORK_ITEM_NOT_FOUND')
-        const { workspaceId } = source
-        if (workspaceId !== target.workspaceId) throw new Error('CORE_MOVE_NOT_ALLOWED')
+        const workspaceId = workspaceOf(db, id)
+        if (workspaceId !== workspaceOf(db, targetId)) throw new Error('CORE_MOVE_NOT_ALLOWED')
         const before = getWorkspace(db, workspaceId)
         const config = toConfig(before)
         const from = config.items.findIndex(item => item.key === id)
@@ -280,7 +275,10 @@ export function createWorkspaceStore(
         changes.push({ entity: 'workspace', id }, { entity: 'work_item', id: null },
           { entity: 'plan', id: null }, { entity: 'activity', id: null }, { entity: 'workspace_record', id },
           { entity: 'conversation', id: null }, { entity: 'reminder', id: null })
-        if (conversationId) reminders.addMessage(changes, conversationId, deps.t('assistant.workspaceDeleted', { name: workspace.name }), deps.now())
+        if (conversationId) {
+          const text = deps.t('assistant.workspaceDeleted', { name: workspace.name })
+          changes.push(insertAssistantMessage(db, deps, conversationId, text, deps.now()))
+        }
       })
     }
   }

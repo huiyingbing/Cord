@@ -1,52 +1,29 @@
-import { useLayoutEffect, useRef, useState } from 'react'
 import lockupUrl from '../assets/cord-lockup.svg'
-import { call } from '../lib/api.js'
-import { explain } from '../lib/errors.js'
 import { queuedChars } from '../lib/limit.js'
 import { useStore, useT } from '../lib/store.js'
+import { useTalk } from '../lib/talk.js'
 import { Composer } from './Composer.js'
-import { AssistantText, Timeline } from './Timeline.js'
+import { OnceButton } from './OnceButton.js'
+import { AssistantText, SendingRow, Timeline } from './Timeline.js'
 
 export function Chat() {
   const t = useT()
   const view = useStore((s) => s.view)
-  const [error, setError] = useState<string | null>(null)
-  const listRef = useRef<HTMLDivElement>(null)
-  const stick = useRef(true)
+  const { list, shown, act, send, sending, error, setError } = useTalk(view)
 
-  const hasMessages = !!view && view.messages.length > 0
+  const hasMessages = !!view && (view.messages.length > 0 || sending.length > 0)
   const openPlan = view?.plans.filter((p) => p.status === 'open').at(-1)
-
-  useLayoutEffect(() => {
-    const el = listRef.current
-    if (el && stick.current) el.scrollTop = el.scrollHeight
-  })
-
-  async function act(action: () => Promise<unknown>): Promise<boolean> {
-    setError(null)
-    try {
-      await action()
-      return true
-    } catch (e) {
-      setError(explain(t, e))
-      return false
-    }
-  }
 
   if (!view) return null
   return (
     <section className={`main ${hasMessages ? '' : 'hero'}`} aria-label={t('main.label')}>
       {hasMessages ? (
-        <div
-          className="messages"
-          ref={listRef}
-          onScroll={(e) => {
-            const el = e.currentTarget
-            stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40
-          }}
-        >
+        <div className="messages" ref={list.ref} onScroll={list.onScroll}>
           <AssistantText text={t('main.greeting')} />
-          <Timeline view={view} act={act} variant="main" />
+          <Timeline view={view} shown={shown} act={act} variant="main" />
+          {sending.map((x) => (
+            <SendingRow {...x} key={x.key} variant="main" />
+          ))}
         </div>
       ) : (
         <div className="hero-head">
@@ -58,18 +35,15 @@ export function Chat() {
       )}
       <Composer
         conversation={view.conversation}
-        onSend={(text) => {
-          stick.current = true
-          return act(() => call('message.send', { conversationId: view.conversation.id, text }))
-        }}
+        onSend={send}
         error={error}
         setError={setError}
         queuedChars={queuedChars(view)}
         quick={
           view.runs.at(-1)?.status === 'stopped' ? (
-            <button className="h-white" onClick={() => void act(() => call('message.send', { conversationId: view.conversation.id, text: t('run.continue') }))}>
+            <OnceButton className="h-white" go={() => send(t('run.continue'))}>
               {t('run.continue')}
-            </button>
+            </OnceButton>
           ) : openPlan ? (
             <button className="h-white" onClick={() => useStore.getState().set({ card: { kind: 'plan', planId: openPlan.id } })}>
               {t('plan.open')}

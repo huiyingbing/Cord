@@ -2,11 +2,22 @@ import type Database from 'better-sqlite3'
 import type { Run } from '../../contracts/conversation.js'
 import type { CoreChange } from '../../contracts/core.js'
 import type { EngineEvent } from '../../contracts/engine.js'
+import { createFileChangeWriter } from './file-changes.js'
 
-type OutputEvent = Exclude<EngineEvent, { type: 'turn_end' | 'error' }>
+type OutputEvent = Exclude<EngineEvent, { type: 'turn_end' | 'error' | 'text_delta' }>
+
+export function runChange({ id, conversationId }: Run): CoreChange {
+  return { entity: 'run', id, conversationId }
+}
 
 export function createEventStore(db: Database.Database) {
+  const saveFiles = createFileChangeWriter(db)
+  const saveSteps = db.prepare('UPDATE run SET steps = ? WHERE id = ?')
   const append = db.prepare('UPDATE message SET text = text || ? WHERE id = ?')
+  function appendText({ replyMessageId: id, conversationId }: Run, at: number, text: string): CoreChange | null {
+    if (!append.run(text, id).changes) return null
+    return { entity: 'message', id, conversationId, append: { at, text } }
+  }
   const saveSession = db.prepare(`
     INSERT INTO engine_session (conversationId, engine, sessionId) VALUES (?, ?, ?)
     ON CONFLICT (conversationId, engine) DO UPDATE SET sessionId = excluded.sessionId
@@ -27,12 +38,15 @@ export function createEventStore(db: Database.Database) {
 
   function save(run: Run, event: OutputEvent): CoreChange | null {
     switch (event.type) {
+      case 'file_changes':
+        saveFiles(run.id, event.changes)
+        break
+      case 'steps':
+        saveSteps.run(JSON.stringify(event.steps), run.id)
+        break
       case 'session':
         rememberSession(run, event.sessionId)
-        return { entity: 'run', id: run.id }
-      case 'text_delta':
-        append.run(event.text, run.replyMessageId)
-        return { entity: 'message', id: run.replyMessageId }
+        break
       case 'tool_start':
         startTool.run(run.id, event.toolCallId, event.name, event.summary)
         break
@@ -46,7 +60,7 @@ export function createEventStore(db: Database.Database) {
       case 'usage':
         return null
     }
-    return { entity: 'run', id: run.id }
+    return runChange(run)
   }
 
   function claimApproval(runId: string, requestId: string): boolean {
@@ -55,5 +69,5 @@ export function createEventStore(db: Database.Database) {
     `).run(runId, requestId).changes === 1
   }
 
-  return { save, claimApproval }
+  return { save, appendText, claimApproval }
 }

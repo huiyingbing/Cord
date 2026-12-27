@@ -5,6 +5,7 @@ import { existsSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import Database from 'better-sqlite3'
 import { CORE_DB_FILENAME, type CoreDeps } from '../../contracts/core.js'
+import { runOutputSchema } from './schema-v20.js'
 import { finishApprovalMigration, itemApprovalAndRefsSchema } from './schema-v19.js'
 import { finishRecordMigration } from './workspace-record.js'
 import { migratePlanReplacements } from './plan-replacement.js'
@@ -31,7 +32,7 @@ export const migrations: readonly Migration[] = [
   planSnapshotSchema, planRecordSchema, migratePlanReplacements, deliverySchema,
   `ALTER TABLE workspace ADD COLUMN position INTEGER NOT NULL DEFAULT 0;
    UPDATE workspace SET position = seq;`,
-  itemApprovalAndRefsSchema
+  itemApprovalAndRefsSchema, runOutputSchema
 ]
 
 export function readSchemaVersion(db: Database.Database): number {

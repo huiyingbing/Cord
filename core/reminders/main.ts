@@ -5,9 +5,9 @@ import { localDate } from '../assistant/instructions.js'
 import { dayDifference } from '../data/dates.js'
 import { activeDays, insertUsage } from '../data/usage.js'
 import { assistantId } from '../db/conversations.js'
+import { insertActivity, insertAssistantMessage } from '../db/entries.js'
 import { shortDate } from '../db/work-item.js'
 import { getWorkspace } from '../db/workspace-data.js'
-import { createQuotaReminders } from './quota.js'
 
 type Candidate = {
   workspaceId: string
@@ -19,16 +19,6 @@ type Candidate = {
 }
 
 export function createMainReminders(db: Database.Database, deps: CoreDeps) {
-  const checkQuota = createQuotaReminders(db, deps)
-  function addMessage(changes: CoreChange[], conversationId: string, text: string, now: number) {
-    const id = deps.newId()
-    db.prepare(`
-      INSERT INTO message (id, conversationId, author, text, createdAt) VALUES (?, ?, 'assistant', ?, ?)
-    `).run(id, conversationId, text, now)
-    changes.push({ entity: 'message', id })
-    return id
-  }
-
   const candidates = db.prepare<[string, string, number, number], Candidate>(`
     WITH todo AS (
       SELECT w.seq, w.id AS workspaceId, w.name, i.position, i.id AS workItemId, i.title,
@@ -72,12 +62,11 @@ export function createMainReminders(db: Database.Database, deps: CoreDeps) {
       const text = workItemId === null ? deps.t('reminder.deliver', { name })
         : due ? deps.t(due === day ? 'reminder.dueToday' : 'reminder.dueTomorrow', { title, date: shortDate(due, deps.t) })
         : deps.t('reminder.next', { title })
-      const messageId = addMessage(changes, conversationId, text, now)
+      const message = insertAssistantMessage(db, deps, conversationId, text, now)
       const id = deps.newId()
-      insert.run(id, workspaceId, workItemId, messageId, kind, due, ready, now)
-      changes.push({ entity: 'reminder', id })
+      insert.run(id, workspaceId, workItemId, message.id, kind, due, ready, now)
+      changes.push(message, { entity: 'reminder', id })
     }
-    checkQuota(now, (id, text) => addMessage(changes, id, text, now))
   }
 
   function markActed(changes: CoreChange[], id: string) {
@@ -100,19 +89,18 @@ export function createMainReminders(db: Database.Database, deps: CoreDeps) {
     if (view.workspace.status === 'delivered') return view
     const now = deps.now()
     db.prepare("UPDATE workspace SET status = 'delivered', deliveredAt = ? WHERE id = ?").run(now, id)
-    const activityId = deps.newId()
-    db.prepare(`
-      INSERT INTO activity (id, workspaceId, actor, text, createdAt) VALUES (?, ?, 'user', ?, ?)
-    `).run(activityId, id, deps.t('activity.delivered'), now)
-    changes.push({ entity: 'workspace', id }, { entity: 'activity', id: activityId })
+    changes.push({ entity: 'workspace', id }, insertActivity(db, deps, id, 'user', deps.t('activity.delivered'), now))
     changes.push(insertUsage(db, deps, now, {
       event: 'workspace_delivered', items: view.items.length,
       days: Math.max(0, dayDifference(view.workspace.createdAt, now)), activeDays: activeDays(db, id, now)
     }, id))
     const main = assistantId(db)
-    if (main) addMessage(changes, main, deps.t('assistant.delivered', { name: view.workspace.name }), now)
+    if (main) {
+      const text = deps.t('assistant.delivered', { name: view.workspace.name })
+      changes.push(insertAssistantMessage(db, deps, main, text, now))
+    }
     return getWorkspace(db, id)
   }
 
-  return { addMessage, scan, markActed, deliver }
+  return { scan, markActed, deliver }
 }

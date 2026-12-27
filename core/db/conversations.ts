@@ -2,14 +2,15 @@ import type Database from 'better-sqlite3'
 import { Conversation, ConversationConfig, ConversationView } from '../../contracts/conversation.js'
 import type { CoreApi, CoreChange, CoreDeps } from '../../contracts/core.js'
 import type { EngineId } from '../../contracts/engine.js'
-import type { WorkItem } from '../../contracts/workspace.js'
+import { ItemActivity, type WorkItem } from '../../contracts/workspace.js'
 import type { OverviewUpdates } from '../reminders/overview.js'
+import { readFileChange } from './file-changes.js'
 import { listArtifacts, listSentQuestions } from './work-results.js'
 import { getWorkModelContext } from './settings.js'
 import { listPlans } from './workspace-data.js'
 
 type ConversationApi = Pick<CoreApi, 'getAssistantConversation' | 'openAssistantConversation' | 'openWorkItemConversation'
-  | 'updateConversationConfig' | 'getConversationView'>
+  | 'updateConversationConfig' | 'getConversationView' | 'getFileChange' | 'listItemActivity'>
 
 export function getConversation(db: Database.Database, id: string): Conversation {
   type Row = { config: string; workItemId: string | null } & ConversationConfig
@@ -126,19 +127,41 @@ export function createConversationApi(
       SELECT t.* FROM run_tool t JOIN run r ON r.id = t.runId
       WHERE r.conversationId = ? ORDER BY t.rowid
     `).all(id)
+    const changedFiles = db.prepare(`
+      SELECT f.runId, f.path, f.fromPath AS "from", f.kind, f.added, f.removed
+      FROM run r JOIN file_change f ON f.runId = r.id
+      WHERE r.conversationId = ? ORDER BY r.seq, f.seq
+    `).all(id)
+    const steps = db.prepare('SELECT steps FROM run WHERE conversationId = ? ORDER BY seq DESC LIMIT 1')
+      .pluck().get(id) as string | undefined
     const pendingApprovals = db.prepare<[string], { runId: string; request: string }>(`
       SELECT a.runId, a.request FROM approval a JOIN run r ON r.id = a.runId
       WHERE r.conversationId = ? AND a.request IS NOT NULL ORDER BY a.rowid
     `).all(id).map(row => ({ runId: row.runId, request: JSON.parse(row.request) }))
     return ConversationView.parse({
-      conversation, messages, runs, tools, pendingApprovals, plans: listPlans(db, id),
+      conversation, messages, runs, tools, changedFiles, steps: JSON.parse(steps ?? '[]'), pendingApprovals, plans: listPlans(db, id),
       artifacts: conversation.workItemId === null ? [] : listArtifacts(db, conversation.workItemId),
       sentQuestions: conversation.kind === 'assistant' ? listSentQuestions(db, id) : [],
       reminders: conversation.kind === 'assistant' ? db.prepare('SELECT * FROM reminder ORDER BY seq').all() : []
     })
   })
 
+  const activity = db.prepare<[], { workItemId: string; running: number; waiting: number; news: number }>(`
+    SELECT c.workItemId,
+      EXISTS (SELECT 1 FROM run r WHERE r.conversationId = c.id AND r.status IN ('running', 'stopping')) AS running,
+      EXISTS (SELECT 1 FROM run r JOIN approval a ON a.runId = r.id
+        WHERE r.conversationId = c.id AND a.request IS NOT NULL) AS waiting,
+      (SELECT count(*) FROM run r WHERE r.conversationId = c.id AND (r.status = 'completed'
+        OR (r.status IN ('failed', 'interrupted') AND coalesce((SELECT n.attempt FROM run n
+          WHERE n.conversationId = c.id AND n.seq > r.seq ORDER BY n.seq LIMIT 1), 1) = 1)))
+        + (SELECT count(*) FROM message m WHERE m.conversationId = c.id AND m.author = 'assistant') AS news
+    FROM conversation c WHERE c.workItemId IS NOT NULL ORDER BY c.rowid
+  `)
+
   return {
+    listItemActivity: () => ItemActivity.array().parse(
+      activity.all().map(row => ({ ...row, running: row.running === 1, waiting: row.waiting === 1 }))
+    ),
     getAssistantConversation() {
       const id = assistantId(db)
       return id ? getConversation(db, id) : null
@@ -162,6 +185,7 @@ export function createConversationApi(
       notify({ entity: 'conversation', id })
       return conversation
     },
-    getConversationView: view
+    getConversationView: view,
+    getFileChange: (runId, path) => readFileChange(db, runId, path)
   }
 }

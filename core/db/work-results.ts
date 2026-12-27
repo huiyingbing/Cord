@@ -7,10 +7,17 @@ import { insertUsage } from '../data/usage.js'
 import { artifactPath } from '../mcp/artifact.js'
 import { nonBlank } from '../mcp/proposal.js'
 import type { OverviewUpdates } from '../reminders/overview.js'
+import { insertNote } from './entries.js'
 import { getWorkItemFolder } from './workspace-data.js'
 
 export function listProgress(db: Database.Database, workItemId: string): Progress[] {
   return Progress.array().parse(db.prepare('SELECT * FROM progress WHERE workItemId = ? ORDER BY seq').all(workItemId))
+}
+
+export function prepareLatestProgress(db: Database.Database) {
+  return db.prepare<[string], Pick<Progress, 'text' | 'author'>>(
+    'SELECT text, author FROM progress WHERE workItemId = ? ORDER BY seq DESC LIMIT 1'
+  )
 }
 
 export function listArtifacts(db: Database.Database, workItemId: string): Artifact[] {
@@ -39,23 +46,19 @@ export function createProgressWriter(
     insertProgress(db, {
       id: deps.newId(), workItemId, text, author, sourceMessageId: run.userMessageIds.at(-1) ?? null, createdAt: now
     })
-    const noteId = deps.newId()
-    db.prepare(`
-      INSERT INTO message (id, conversationId, author, kind, text, createdAt)
-      VALUES (?, ?, 'note', 'event', ?, ?)
-    `).run(noteId, run.conversationId, deps.t('session.progressUpdated', { text }), now)
+    const note = insertNote(db, deps, run.conversationId, deps.t('session.progressUpdated', { text }), now)
     const workspaceId = overview.invalidateItem(workItemId)
     const usage = insertUsage(db, deps, now, {
       event: 'progress_updated', by: author === 'assistant' ? 'assistant' : 'agent'
     }, workspaceId, workItemId)
-    return { noteId, workspaceId, usage }
+    return { note, workspaceId, usage }
   })
 
   return (run: Run, workItemId: string, text: string, author: 'assistant' | Run['engine']) => {
-    const { noteId, workspaceId, usage } = save.immediate(run, workItemId, text, author)
+    const { note, workspaceId, usage } = save.immediate(run, workItemId, text, author)
     notify(overview.enqueue(workspaceId))
     notify({ entity: 'work_item', id: workItemId })
-    notify({ entity: 'message', id: noteId })
+    notify(note)
     notify(usage)
   }
 }

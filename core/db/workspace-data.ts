@@ -2,6 +2,7 @@ import type Database from 'better-sqlite3'
 import type { CoreDeps } from '../../contracts/core.js'
 import { Activity, Plan, WorkItem, Workspace, type PlanConfig, type WorkspaceView } from '../../contracts/workspace.js'
 import { nextItemId } from '../reminders/next.js'
+import { dependenciesChanged } from './plan-config.js'
 import { getWorkModelContext, workItemEffort } from './settings.js'
 
 type PlanRow = { replacedBy: string | null; proposed: string; draft: string; proposedCount: number | null; proposedEfforts: string | null }
@@ -21,7 +22,7 @@ function parsePlan(db: Database.Database, row: PlanRow, cache: Map<string, Works
         return item.id !== old.key || item.title !== old.title || item.engine !== old.engine ||
           item.model !== old.model || (efforts !== null && item.effort !== efforts[index]) ||
           item.start !== old.start || item.due !== old.due ||
-          item.dependsOn.length !== old.dependsOn.length || item.dependsOn.some((id, i) => id !== old.dependsOn[i])
+          dependenciesChanged(item.dependsOn, old.dependsOn)
       })) plan.status = 'expired'
   return plan
 }
@@ -73,6 +74,12 @@ export function getWorkspace(db: Database.Database, id: string): WorkspaceView {
   const view = readWorkspaces(db, id)[0]
   if (!view) throw new Error('CORE_WORKSPACE_NOT_FOUND')
   return view
+}
+
+export function workspaceOf(db: Database.Database, workItemId: string): string {
+  const row = db.prepare<[string], { workspaceId: string }>('SELECT workspaceId FROM work_item WHERE id = ?').get(workItemId)
+  if (!row) throw new Error('CORE_WORK_ITEM_NOT_FOUND')
+  return row.workspaceId
 }
 
 export function getWorkItemFolder(db: Database.Database, workItemId: string): string {

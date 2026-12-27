@@ -3,18 +3,14 @@ import type { CoreChange, CoreDeps } from '../../contracts/core.js'
 import type { EngineId } from '../../contracts/engine.js'
 import type { Translate } from '../../contracts/i18n.js'
 import type { WorkspaceRecord } from '../../contracts/workspace.js'
-
+import { authorNames, recordDate } from '../data/signatures.js'
 import { latestPlan } from './plan-replacement.js'
-type Author = EngineId | 'assistant'
 
-export function recordDate(at: number) {
-  const local = new Date(at)
-  return `${local.getMonth() + 1}/${local.getDate()}`
-}
+type Author = EngineId | 'assistant'
 
 export function signature(t: Translate, author: Author, title: string | null, at: number) {
   const date = recordDate(at)
-  const who = { assistant: 'Assistant', codex: 'Codex', claude_code: 'Claude Code' }[author]
+  const who = authorNames[author]
   return title === null ? t('record.signatureNoItem', { who, date }) : t('record.signature', { who, title, date })
 }
 

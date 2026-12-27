@@ -49,10 +49,10 @@ export const createCore: CreateCore = (deps) => {
     exportAll: createExportAll(db, deps, notify),
     search: createSearch(db),
     getOverviewReminder: coordinator.getOverviewReminder,
-    handleMcp: createMcpHandler({
+    handleMcp: createMcpHandler(deps.appVersion, {
       getRun: coordinator.getMcpRun, propose: workspaces.propose, remember: user.remember, addToRecord: records.add,
       setDueDate: workspaces.setDueDate,
-      updateProgress: coordinator.updateProgress, submitArtifact: results.submitArtifact,
+      updateProgress: coordinator.updateProgress, updateSteps: coordinator.updateSteps, submitArtifact: results.submitArtifact,
       askUser: coordinator.askUser, sendQuestion: results.sendQuestion, handToAssistant: coordinator.handToAssistant
     }),
     schemaVersion: () => readSchemaVersion(db),

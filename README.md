@@ -13,6 +13,7 @@ Real work rarely fits in one chat. Cord splits a goal into work items, gives eac
 - **Plan with Assistant.** Describe what you want to get done. Assistant asks what’s missing, then proposes work items with an agent, dates and dependencies.
 - **Two agents, one project.** Choose Codex or Claude Code for each work item, along with the model and approval mode. Switch partway through and the new agent picks up the conversation.
 - **Shared context.** Requirements and decisions go into Workspace notes that every agent reads, so you don’t have to repeat yourself.
+- **See what agents do.** Longer jobs show their steps as they get done, and each reply lists the files it changed, down to the exact edits.
 - **Five views.** Follow progress in Summary, Board, Timeline, Calendar or List, with reminders before work is due.
 - **You stay in control.** Agents ask before sensitive actions, based on the approval mode you choose. Only you can mark work as done.
 - **English and Simplified Chinese.**

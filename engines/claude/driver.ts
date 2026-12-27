@@ -4,13 +4,15 @@ import { randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { APPROVAL_MODES, type ApprovalDecision, type EngineCapabilities, type EngineEvent, type EngineInput, type EngineModel, type EngineRun, type QuotaWindow } from '../../contracts/engine.js'
-import { cleanEnv, findBinary } from '../shared/env.js'
+import { readText } from '../shared/changes.js'
+import { cleanEnv, findBinary, locateBinary } from '../shared/env.js'
 import { spawnJsonl, type JsonlProcess } from '../shared/jsonl.js'
 import type { PidRegistry } from '../shared/pids.js'
 import { runText, terminate } from '../shared/process.js'
 import { isBackgroundRun } from '../shared/run-kind.js'
 import { composePrompt } from '../shared/prompt.js'
 import { AsyncQueue } from '../shared/queue.js'
+import { markRepeats } from '../shared/repeat.js'
 import type { EngineDriver, EngineStatus, LoginSession } from '../types.js'
 import { autoReply, ClaudeMapper, permissionReply, quotaFromUsage } from './mapper.js'
 
@@ -20,14 +22,14 @@ export const CLAUDE_SETTINGS = { autoMemoryEnabled: false }
 
 export const CLAUDE_MEMORY_ENV = { CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' }
 
-const WEB_TOOLS = ['WebSearch', 'WebFetch']
-
 export interface ClaudeDriverOptions {
   dataDir: string
   pids: PidRegistry
   binary?: string | null
   onRaw?: (message: unknown) => void
 }
+
+const CLAUDE_STATE_ENV = { CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1', CLAUDE_CODE_BG_TASKS_REPORT_RUNNING: '1' }
 
 export function claudeArgs(input: EngineInput, sessionId: string, resume: boolean): string[] {
   const setup = isBackgroundRun(input)
@@ -45,7 +47,6 @@ export function claudeArgs(input: EngineInput, sessionId: string, resume: boolea
     '--permission-mode', input.approvalMode,
     '--model', input.model
   ]
-  if (!isBackgroundRun(input) && !input.allowedTools.includes('web_search')) args.push('--disallowedTools', WEB_TOOLS.join(','))
   if (input.effort) args.push('--effort', input.effort)
   for (const folder of input.folders.slice(1)) args.push('--add-dir', folder)
   if (input.mcp) {
@@ -70,7 +71,7 @@ export function claudeModel(m: Json, defaultEffort: unknown): EngineModel {
 }
 
 export function createClaudeDriver(options: ClaudeDriverOptions): EngineDriver {
-  const binary = () => (options.binary === undefined ? findBinary('claude') : options.binary)
+  const binary = async () => (options.binary === undefined ? locateBinary('claude') : options.binary)
   const emptyDir = join(options.dataDir, 'engine-cwd', 'claude')
   const running = new Set<JsonlProcess>()
   let capabilities: Promise<EngineCapabilities> | null = null
@@ -78,7 +79,7 @@ export function createClaudeDriver(options: ClaudeDriverOptions): EngineDriver {
   type Ask = (request: Json) => Promise<Json | null>
 
   async function probe<R>(talk: (ask: Ask) => Promise<R>): Promise<R | null> {
-    const file = binary()
+    const file = await binary()
     if (!file) return null
     mkdirSync(emptyDir, { recursive: true })
     const waiting = new Map<string, (value: Json | null) => void>()
@@ -150,8 +151,10 @@ export function createClaudeDriver(options: ClaudeDriverOptions): EngineDriver {
 
   function start(input: EngineInput): EngineRun {
     const events = new AsyncQueue<EngineEvent>()
-    const mapper = new ClaudeMapper()
-    const file = binary()
+    const cwd = input.folders[0] ?? emptyDir
+    const mapper = new ClaudeMapper({ cwd, read: readText })
+    const mark = markRepeats()
+    const file = options.binary === undefined ? findBinary('claude') : options.binary
     const notInstalled: EngineRun = {
       events,
       stop: async () => {},
@@ -165,17 +168,19 @@ export function createClaudeDriver(options: ClaudeDriverOptions): EngineDriver {
     const resume = input.sessionId !== null
     const sessionId = input.sessionId ?? randomUUID()
     events.push({ type: 'session', sessionId })
-    const cwd = input.folders[0] ?? emptyDir
     mkdirSync(cwd, { recursive: true })
     const p = spawnJsonl(file, claudeArgs(input, sessionId, resume), {
       cwd,
-      env: cleanEnv({ ...CLAUDE_MEMORY_ENV, ...(input.mcp ? { CORD_TOKEN: input.mcp.token } : {}) }),
+      env: cleanEnv({ ...CLAUDE_MEMORY_ENV, ...CLAUDE_STATE_ENV, ...(input.mcp ? { CORD_TOKEN: input.mcp.token } : {}) }),
       onMessage: (message) => {
         options.onRaw?.(message)
         const reply = autoReply(message)
         if (reply) return void p.write(reply)
-        for (const event of mapper.handle(message)) events.push(event)
-        if (mapper.finished) p.endInput()
+        for (const event of mapper.handle(message)) events.push(event.type === 'approval_request' ? { ...event, request: mark(event.request) } : event)
+        if (mapper.finished) {
+          p.endInput()
+          if (mapper.helpers > 0) void terminate(p, 0)
+        }
       }
     })
     running.add(p)
@@ -220,10 +225,9 @@ export function createClaudeDriver(options: ClaudeDriverOptions): EngineDriver {
     },
 
     async status(): Promise<EngineStatus> {
-      const file = binary()
+      const file = await binary()
       if (!file) return { engine: 'claude_code', installed: false, version: null, loggedIn: false, plan: null }
-      const version = (await runText(file, ['--version'], cleanEnv()))?.trim().split(/\s+/)[0] ?? null
-      const raw = await runText(file, ['auth', 'status', '--json'], cleanEnv())
+      const [version, raw] = await Promise.all([runText(file, ['--version'], cleanEnv()), runText(file, ['auth', 'status', '--json'], cleanEnv())])
       let loggedIn = false
       let plan: string | null = null
       try {
@@ -231,11 +235,11 @@ export function createClaudeDriver(options: ClaudeDriverOptions): EngineDriver {
         loggedIn = s.loggedIn === true
         plan = typeof s.subscriptionType === 'string' ? s.subscriptionType : null
       } catch {}
-      return { engine: 'claude_code', installed: true, version, loggedIn, plan }
+      return { engine: 'claude_code', installed: true, version: version?.trim().split(/\s+/)[0] ?? null, loggedIn, plan }
     },
 
     async login(): Promise<LoginSession> {
-      const file = binary()
+      const file = await binary()
       if (!file) return { done: Promise.resolve({ ok: false }), cancel: async () => {} }
       mkdirSync(emptyDir, { recursive: true })
       const p = spawnJsonl(file, ['auth', 'login', '--claudeai'], { cwd: emptyDir, env: cleanEnv(), onMessage: () => {} })

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { isEscape, onBackdrop } from '../lib/dismiss.js'
 import { explain } from '../lib/errors.js'
 import { useT } from '../lib/store.js'
 
@@ -7,12 +8,12 @@ export function ConfirmDialog({ title, body, yes, danger, onYes, onNo }: { title
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onNo()
+    const onKey = (e: KeyboardEvent) => isEscape(e) && onNo()
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [onNo])
   return (
-    <div className="overlay" style={{ zIndex: 45 }} onMouseDown={(e) => e.target === e.currentTarget && onNo()}>
+    <div className="overlay" style={{ zIndex: 45 }} onMouseDown={(e) => onBackdrop(e) && onNo()}>
       <div className="ask" role="alertdialog" aria-modal="true" aria-labelledby="ask-heading">
         <h2 id="ask-heading">{title}</h2>
         <div className="body">{body}</div>

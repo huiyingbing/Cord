@@ -1,35 +1,60 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import type { WorkItemStatus } from '../../../../contracts/status.js'
 import type { Activity, OverviewReminder, Progress, WorkItem, WorkspaceRecord } from '../../../../contracts/workspace.js'
 import type { IpcOutput } from '../../../shared/ipc.js'
 import markUrl from '../assets/cord-mark.svg'
 import { call } from '../lib/api.js'
+import { whenLabel } from '../lib/dates.js'
 import { isEscape } from '../lib/dismiss.js'
 import { explain } from '../lib/errors.js'
-import { feedRows } from '../lib/order.js'
-import { engineName, openItem, useStore, useT, type T } from '../lib/store.js'
-import { whenLabel } from './SessionPane.js'
+import { actorName, engineInitials, STATUS_TONE, STATUSES } from '../lib/labels.js'
+import { share } from '../lib/live.js'
+import { feedRows, recordRows, type RecordView } from '../lib/order.js'
+import { openItem, useChanges, useStore, useT } from '../lib/store.js'
+import { keepAdded } from '../lib/text.js'
+import { OnceButton } from './OnceButton.js'
 import { UserFace } from './UserFace.js'
-import { STATUS_TONE } from './WorkspaceList.js'
 
-type Records = IpcOutput<'workspace.records'>
-const STATUSES: WorkItemStatus[] = ['todo', 'in_progress', 'done']
+type Records = IpcOutput<'workspace.records'> & { reminder: OverviewReminder }
 
-export function Summary({ workspaceId, items, delivered }: { workspaceId: string; items: WorkItem[]; delivered: boolean }) {
-  const t = useT()
-  const tick = useStore((s) => s.tick)
-  const [data, setData] = useState<Records | null>(null)
+const last = new Map<string, Records>()
+
+export function Summary(props: { workspaceId: string; items: WorkItem[]; delivered: boolean }) {
   const [all, setAll] = useState(false)
   const [tab, setTab] = useState<'rec' | 'doc'>('rec')
+  return <Overview key={props.workspaceId} {...props} {...{ all, setAll, tab, setTab }} />
+}
+
+interface OverviewProps {
+  workspaceId: string
+  items: WorkItem[]
+  delivered: boolean
+  all: boolean
+  setAll(all: boolean): void
+  tab: 'rec' | 'doc'
+  setTab(tab: 'rec' | 'doc'): void
+}
+
+function Overview({ workspaceId, items, delivered, all, setAll, tab, setTab }: OverviewProps) {
+  const t = useT()
+  const changed = useChanges('activity', 'work_item', 'workspace', 'workspace_record', 'reminder')
+  const [data, setData] = useState(() => last.get(workspaceId) ?? null)
   const [error, setError] = useState('')
 
   useEffect(() => {
     let live = true
-    void call('workspace.records', { workspaceId }).then((r) => live && setData(r), () => {})
+    void Promise.all([call('workspace.records', { workspaceId }), call('workspace.reminder', { workspaceId })]).then(
+      ([records, reminder]) => {
+        const next = share(last.get(workspaceId), { ...records, reminder })
+        last.set(workspaceId, next)
+        if (live) setData(next)
+      },
+      () => {}
+    )
     return () => {
       live = false
     }
-  }, [workspaceId, tick, items.length])
+  }, [workspaceId, changed])
 
   if (!data) return null
   const records = recordRows(data.activity, data.progress)
@@ -37,13 +62,13 @@ export function Summary({ workspaceId, items, delivered }: { workspaceId: string
     <div className="summary">
       {delivered && (
         <div className="delivered">
-          <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#FF5B2E" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+          <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--news)" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
             <path d="M20 6 9 17l-5-5" />
           </svg>
           <span>{t('ws.deliveredBanner')}</span>
         </div>
       )}
-      <ReminderCard key={workspaceId} workspaceId={workspaceId} items={items} />
+      <ReminderCard reminder={data.reminder} workspaceId={workspaceId} items={items} />
       <section className="sum-card" aria-label={t('feed.title')}>
         <div className="card-head">
           <h2>{t('feed.title')}</h2>
@@ -69,7 +94,7 @@ export function Summary({ workspaceId, items, delivered }: { workspaceId: string
             {tab === 'rec' ? (
               records.map((r) => <RecordRow key={r.id} row={r} items={items} />)
             ) : (
-              <RecordTab key={workspaceId} workspaceId={workspaceId} record={data.record} />
+              <RecordTab workspaceId={workspaceId} record={data.record} />
             )}
           </>
         )}
@@ -78,20 +103,10 @@ export function Summary({ workspaceId, items, delivered }: { workspaceId: string
   )
 }
 
-function ReminderCard({ workspaceId, items }: { workspaceId: string; items: WorkItem[] }) {
+function ReminderCard({ reminder, workspaceId, items }: { reminder: OverviewReminder; workspaceId: string; items: WorkItem[] }) {
   const t = useT()
-  const tick = useStore((s) => s.tick)
-  const [data, setData] = useState<OverviewReminder | null>(null)
   const [error, setError] = useState('')
-  useEffect(() => {
-    let live = true
-    void call('workspace.reminder', { workspaceId }).then((r) => live && setData(r), () => {})
-    return () => {
-      live = false
-    }
-  }, [workspaceId, tick])
-  if (!data) return null
-  const action = data.action
+  const { action, text } = reminder
   const item = action?.kind === 'open_item' ? items.find((i) => i.id === action.workItemId) : undefined
   async function go() {
     setError('')
@@ -108,12 +123,12 @@ function ReminderCard({ workspaceId, items }: { workspaceId: string; items: Work
         <img src={markUrl} alt="" />
         <h2>{t('reminder.title')}</h2>
       </div>
-      <div className="remind-text">{data.text}</div>
+      <div className="remind-text">{text}</div>
       {(item || action?.kind === 'deliver') && (
         <div>
-          <button className="remind-btn h-primary" onClick={() => void go()}>
+          <OnceButton className="remind-btn h-primary" go={go}>
             {item ? t(item.status === 'todo' ? 'session.enter' : 'session.open', { title: item.title }) : t('reminder.deliverBtn')}
-          </button>
+          </OnceButton>
         </div>
       )}
       {error && <p className="err">{error}</p>}
@@ -125,23 +140,29 @@ function FeedRow({ item, latest, onError }: { item: WorkItem; latest: Progress |
   const t = useT()
   const [editing, setEditing] = useState(false)
   const [text, setText] = useState('')
+  const saving = useRef(false)
   const tone = STATUS_TONE[item.status]
 
   function save(e: FormEvent) {
     e.preventDefault()
     const value = text.trim()
-    if (!value) return
+    if (!value || saving.current) return
     if (value === (latest?.text ?? '')) return setEditing(false)
     onError('')
-    void call('progress.write', { workItemId: item.id, text: value }).then(
-      () => setEditing(false),
-      (err) => onError(explain(t, err))
-    )
+    saving.current = true
+    void call('progress.write', { workItemId: item.id, text: value })
+      .then(
+        () => setEditing(false),
+        (err) => onError(explain(t, err))
+      )
+      .finally(() => {
+        saving.current = false
+      })
   }
 
   function setStatus(status: WorkItemStatus) {
     onError('')
-    void call('workItem.setStatus', { workItemId: item.id, status, entry: 'summary' }).catch((err) => onError(explain(t, err)))
+    useStore.getState().setStatus(item.id, status, 'summary').catch((err) => onError(explain(t, err)))
   }
 
   return (
@@ -207,33 +228,11 @@ function FeedRow({ item, latest, onError }: { item: WorkItem; latest: Progress |
   )
 }
 
-export interface RecordView {
-  id: string
-  actor: Activity['actor']
-  text: string
-  workItemId: string | null
-  createdAt: number
-  wrote: boolean
-}
-
-export function recordRows(activity: Activity[], progress: Progress[]): RecordView[] {
-  const rows: RecordView[] = [
-    ...activity.map((a) => ({ id: a.id, actor: a.actor, text: a.text, workItemId: a.workItemId, createdAt: a.createdAt, wrote: false })),
-    ...progress.map((p) => ({ id: p.id, actor: p.author, text: p.text, workItemId: p.workItemId, createdAt: p.createdAt, wrote: p.author === 'user' }))
-  ]
-  return rows.map((r, i) => ({ r, i })).sort((a, b) => b.r.createdAt - a.r.createdAt || a.i - b.i).map((x) => x.r)
-}
-
-function actorName(t: T, actor: Activity['actor']): string {
-  if (actor === 'user') return t('left.you')
-  if (actor === 'assistant') return t('left.assistant')
-  return engineName(t, actor)
-}
-
 function Avatar({ actor }: { actor: Activity['actor'] }) {
+  const t = useT()
   if (actor === 'assistant') return <img className="av" src={markUrl} alt="" />
   if (actor === 'user') return <span className="av you" aria-hidden="true"><UserFace small /></span>
-  return <span className="av eng" aria-hidden="true">{actor === 'codex' ? 'Cx' : 'CC'}</span>
+  return <span className="av eng" aria-hidden="true">{engineInitials(t, actor)}</span>
 }
 
 function RecordRow({ row, items }: { row: RecordView; items: WorkItem[] }) {
@@ -281,10 +280,8 @@ function RecordTab({ workspaceId, record }: { workspaceId: string; record: Works
   async function save() {
     setError('')
     try {
-      let next = note.text
       const now = (await call('record.get', { workspaceId })).text
-      if (now !== note.saved && now.startsWith(note.saved)) next = [note.text.trimEnd(), now.slice(note.saved.length).trim()].filter(Boolean).join('\n')
-      const saved = await call('record.set', { workspaceId, text: next })
+      const saved = await call('record.set', { workspaceId, text: keepAdded(note.text, note.saved, now) })
       edit({ text: saved.text, saved: saved.text })
     } catch (e) {
       setError(explain(t, e))
@@ -299,7 +296,7 @@ function RecordTab({ workspaceId, record }: { workspaceId: string; record: Works
       </label>
       <textarea id="ws-rec" rows={8} value={note.text} placeholder={t('record.placeholder')} onChange={(e) => edit({ text: e.target.value, saved: note.saved })} />
       <div className="bottom">
-        <span className={`state ${dirty ? 'dirty' : ''}`} role="status">
+        <span className="state" role="status">
           {dirty ? t('set.unsaved') : note.saved ? t('set.saved') : ''}
         </span>
         <button className="btn-save h-primary" onClick={() => void save()}>

@@ -1,22 +1,22 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent } from 'react'
 import type { WorkItemStatus } from '../../../../contracts/status.js'
 import type { WorkItem } from '../../../../contracts/workspace.js'
 import { call } from '../lib/api.js'
+import { useAllCaps } from '../lib/caps.js'
+import { dateLabel, monthCells, monthTitle, parseDate, toValue, WEEK_ORDER } from '../lib/dates.js'
 import { startDrag } from '../lib/drag.js'
-import { engineName, modelLabel, openItem, useStore, useT, type T } from '../lib/store.js'
-import { Chevron, dateLabel, monthCells, monthTitle, parseDate, toValue, WEEK_ORDER } from './DatePicker.js'
+import { STATUS_TONE, STATUSES } from '../lib/labels.js'
+import { engineName, openItem, useChanges, useModelLabel, useStore, useT, type T } from '../lib/store.js'
+import { Chevron } from './DatePicker.js'
 import { EditIcon } from './icons.js'
-import { STATUS_TONE } from './WorkspaceList.js'
 
-const STATUSES: WorkItemStatus[] = ['todo', 'in_progress', 'done']
-const DOT: Record<WorkItemStatus, string> = { todo: '#14161A', in_progress: '#1D4ED8', done: '#1E6B3A' }
+const DOT: Record<WorkItemStatus, string> = { todo: 'var(--ink)', in_progress: 'var(--progress)', done: 'var(--ok)' }
 
-function modelName(item: WorkItem): string {
-  return modelLabel(useStore.getState(), item.engine, item.model)
-}
-
-function agentLine(t: T, item: WorkItem): string {
-  return t('session.engineModel', { engine: engineName(t, item.engine), model: modelName(item) })
+function useAgentLine(): (item: WorkItem) => string {
+  const t = useT()
+  useAllCaps()
+  const modelName = useModelLabel()
+  return (item) => t('session.engineModel', { engine: engineName(t, item.engine), model: modelName(item.engine, item.model) })
 }
 
 function depNames(t: T, item: WorkItem, items: WorkItem[]): string {
@@ -34,22 +34,9 @@ function span(item: WorkItem): [string, string] | null {
   return one ? [one, one] : null
 }
 
-function useModelNames(items: WorkItem[]) {
-  useStore((s) => s.caps)
-  const engines = [...new Set(items.map((i) => i.engine))].join()
-  useEffect(() => {
-    const s = useStore.getState()
-    for (const e of engines.split(',').filter(Boolean) as WorkItem['engine'][]) if (s.caps[e] === undefined) void s.loadCaps(e)
-  }, [engines])
-}
-
-function open(item: WorkItem) {
-  openItem(item.id)
-}
-
 export function Board({ items }: { items: WorkItem[] }) {
   const t = useT()
-  useModelNames(items)
+  const agentLine = useAgentLine()
   const [dragging, setDragging] = useState<string | null>(null)
   const [over, setOver] = useState<WorkItemStatus | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -61,10 +48,7 @@ export function Board({ items }: { items: WorkItem[] }) {
     setDragging(null)
     if (!item || item.status === status) return
     setError(null)
-    call('workItem.setStatus', { workItemId: item.id, status, entry: 'board' }).then(
-      () => useStore.getState().refreshWorkspaces(),
-      () => setError(t('view.moveFailed'))
-    )
+    useStore.getState().setStatus(item.id, status, 'board').catch(() => setError(t('view.moveFailed')))
   }
 
   return (
@@ -106,10 +90,10 @@ export function Board({ items }: { items: WorkItem[] }) {
                     setDragging(item.id)
                   }}
                 >
-                  <button className="title" onClick={() => open(item)}>
+                  <button className="title" onClick={() => openItem(item.id)}>
                     {item.title}
                   </button>
-                  <div className="meta">{agentLine(t, item)}</div>
+                  <div className="meta">{agentLine(item)}</div>
                   <div className="meta">
                     {item.due
                       ? t('view.cardDue', { date: dateLabel(t, item.due), priority: t(`priority.${item.priority}`) })
@@ -127,10 +111,10 @@ export function Board({ items }: { items: WorkItem[] }) {
 }
 
 const COL = 44
+const NAME = 180
 
 export function Gantt({ items }: { items: WorkItem[] }) {
   const t = useT()
-  useModelNames(items)
   const scroller = useRef<HTMLDivElement>(null)
   const today = todayValue()
   const days = useMemo(() => {
@@ -170,7 +154,7 @@ export function Gantt({ items }: { items: WorkItem[] }) {
           </button>
         </div>
         <div className="gantt-body" ref={scroller}>
-          <div className="gantt-grid" style={{ width: 180 + width }}>
+          <div className="gantt-grid" style={{ width: NAME + width, '--day': `${COL}px`, '--name': `${NAME}px` } as CSSProperties}>
             <div className="g-head">
               <div className="g-name g-corner">{t('view.colItem')}</div>
               <div className="g-days" style={{ width }}>
@@ -199,7 +183,7 @@ export function Gantt({ items }: { items: WorkItem[] }) {
               return (
                 <div key={item.id} className="g-row">
                   <div className="g-name">
-                    <button className="title" onClick={() => open(item)}>
+                    <button className="title" onClick={() => openItem(item.id)}>
                       {item.title}
                     </button>
                     <span className="deps">{t('view.deps', { names: depNames(t, item, items) })}</span>
@@ -211,7 +195,7 @@ export function Gantt({ items }: { items: WorkItem[] }) {
                         className="g-span"
                         style={{ left: from * COL + 4, width: (to - from + 1) * COL - 8, background: tone.bg }}
                         aria-label={t('view.bar', { title: item.title, status: t(`status.${item.status}`) })}
-                        onClick={() => open(item)}
+                        onClick={() => openItem(item.id)}
                       />
                     ) : (
                       todayIndex >= 0 && (
@@ -277,7 +261,7 @@ export function CalendarView({ items }: { items: WorkItem[] }) {
                 .map(({ item }) => {
                   const tone = STATUS_TONE[item.status]
                   return (
-                    <button key={item.id} className="cal-item" style={{ background: tone.bg, color: tone.fg }} onClick={() => open(item)}>
+                    <button key={item.id} className="cal-item" style={{ background: tone.bg, color: tone.fg }} onClick={() => openItem(item.id)}>
                       {item.title}
                     </button>
                   )
@@ -290,27 +274,18 @@ export function CalendarView({ items }: { items: WorkItem[] }) {
   )
 }
 
-export function ListView({ items }: { items: WorkItem[] }) {
+export function ListView({ workspaceId, items }: { workspaceId: string; items: WorkItem[] }) {
   const t = useT()
-  useModelNames(items)
-  const tick = useStore((s) => s.tick)
-  const [outputs, setOutputs] = useState<Record<string, string[]>>({})
-  const ids = items.map((i) => i.id).join()
+  const agentLine = useAgentLine()
+  const changed = useChanges('conversation', 'work_item', 'workspace')
+  const [outputs, setOutputs] = useState<Record<string, string[]> | null>(null)
   useEffect(() => {
     let live = true
-    Promise.all(
-      items.map((i) =>
-        call('artifact.list', { workItemId: i.id }).then(
-          (list) => [i.id, list.map((a) => a.artifact.name)] as const,
-          () => [i.id, []] as const
-        )
-      )
-    ).then((pairs) => live && setOutputs(Object.fromEntries(pairs)))
+    void call('artifact.names', { workspaceId }).then((names) => live && setOutputs(names), () => {})
     return () => {
       live = false
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ids, tick])
+  }, [workspaceId, changed])
 
   const dash = '—'
   return (
@@ -335,15 +310,15 @@ export function ListView({ items }: { items: WorkItem[] }) {
           <tbody>
             {items.map((item) => {
               const tone = STATUS_TONE[item.status]
-              const files = outputs[item.id] ?? []
+              const files = outputs?.[item.id] ?? []
               return (
                 <tr key={item.id}>
                   <td>
-                    <button className="title" onClick={() => open(item)}>
+                    <button className="title" onClick={() => openItem(item.id)}>
                       {item.title}
                     </button>
                   </td>
-                  <td>{agentLine(t, item)}</td>
+                  <td>{agentLine(item)}</td>
                   <td>
                     <span className="tag" style={{ background: tone.bg, color: tone.fg }}>
                       {t(`status.${item.status}`)}
@@ -353,7 +328,7 @@ export function ListView({ items }: { items: WorkItem[] }) {
                   <td>{item.due ? dateLabel(t, item.due) : dash}</td>
                   <td>{depNames(t, item, items)}</td>
                   <td>{t(`priority.${item.priority}`)}</td>
-                  <td>{files.length ? files.join(t('view.sep')) : dash}</td>
+                  <td>{files.length ? files.join(t('view.sep')) : outputs && dash}</td>
                   <td>
                     <button
                       className="edit h-white"

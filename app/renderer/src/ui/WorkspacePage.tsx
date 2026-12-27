@@ -1,10 +1,10 @@
+import { dateLabel } from '../lib/dates.js'
+import { STATUS_TONE } from '../lib/labels.js'
 import { shownItem, tildePath, useStore, useT, WS_TABS } from '../lib/store.js'
-import { dateLabel } from './DatePicker.js'
 import { EditDialog } from './EditDialog.js'
 import { CenterBar } from './Frame.js'
 import { Summary } from './Summary.js'
 import { Board, CalendarView, Gantt, ListView } from './Views.js'
-import { STATUS_TONE } from './WorkspaceList.js'
 
 export function WorkspacePage({ workspaceId }: { workspaceId: string }) {
   const t = useT()
@@ -28,7 +28,7 @@ export function WorkspacePage({ workspaceId }: { workspaceId: string }) {
         </span>
       </span>
     </CenterBar>
-    <section className="ws-page" aria-label="Workspace">
+    <section className="ws-page" aria-label={t('ws.page')}>
       <div className="ws-head">
         {workspace.goal && <div className="goal">{workspace.goal}</div>}
         <div className="chips">
@@ -43,7 +43,7 @@ export function WorkspacePage({ workspaceId }: { workspaceId: string }) {
               key={name}
               role="tab"
               aria-selected={name === tab}
-              className={name === tab ? 'on' : 'h-tab'}
+              className={name === tab ? 'on' : ''}
               onClick={() => useStore.getState().set({ wsTab: name })}
             >
               {t(`view.${name}`)}
@@ -52,10 +52,10 @@ export function WorkspacePage({ workspaceId }: { workspaceId: string }) {
         </div>
       </div>
       {tab === 'summary' && <Summary workspaceId={workspace.id} items={items} delivered={delivered} />}
-      {tab === 'board' && <Board items={items} />}
+      {tab === 'board' && <Board key={workspace.id} items={items} />}
       {tab === 'timeline' && <Gantt items={items} />}
       {tab === 'calendar' && <CalendarView items={items} />}
-      {tab === 'list' && <ListView items={items} />}
+      {tab === 'list' && <ListView key={workspace.id} workspaceId={workspace.id} items={items} />}
       {editing && editing !== sessionItem && items.some((i) => i.id === editing) && (
         <EditDialog item={items.find((i) => i.id === editing)!} workspace={view} onClose={() => useStore.getState().set({ editing: null })} />
       )}

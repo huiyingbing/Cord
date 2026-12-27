@@ -1,4 +1,7 @@
-import type { ApprovalRequest, EngineErrorKind, EngineEvent, QuotaWindow } from '../../contracts/engine.js'
+import { resolve } from 'node:path'
+import type { ApprovalRequest, EngineErrorKind, EngineEvent, FileChange, QuotaWindow, Step } from '../../contracts/engine.js'
+import { compare, fileChange, joinHunks, unifiedHunks, unknownChange, wholeFile, type Files } from '../shared/changes.js'
+import { Paragraphs } from '../shared/paragraphs.js'
 
 type Json = Record<string, unknown>
 const obj = (v: unknown): Json => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Json) : {})
@@ -7,6 +10,8 @@ const str = (v: unknown): string => (typeof v === 'string' ? v : '')
 const ELICITATION = 'mcpServer/elicitation/request'
 
 const TOOL_ITEMS = new Set(['commandExecution', 'fileChange', 'mcpToolCall', 'webSearch', 'dynamicToolCall', 'imageGeneration'])
+
+const HELPER_ITEMS = new Set(['fileChange', 'collabAgentToolCall', 'subAgentActivity'])
 
 export const CODEX_APPROVAL_METHODS = new Set([
   'item/commandExecution/requestApproval',
@@ -25,23 +30,119 @@ export class CodexMapper {
   stopRequested = false
   finished = false
   private lastError: Json | null = null
+  private readonly paragraphs = new Paragraphs()
+  private speaking = ''
+  private readonly patches = new Map<string, { raw: unknown; before: Map<string, ReturnType<Files['read']>> }>()
+  private unsure: FileChange[] = []
+  private ending: EngineEvent[] | null = null
 
-  constructor(readonly threadId: string) {}
+  constructor(
+    readonly threadId: string,
+    private readonly files: Files = { cwd: '/', read: () => null },
+    readonly helpers = new Set<string>(),
+    private readonly turns: ReadonlyMap<string, string> = new Map()
+  ) {}
+
+  get working(): [string, string][] {
+    return [...this.helpers].flatMap((id) => (this.turns.has(id) ? [[id, this.turns.get(id)!] as [string, string]] : []))
+  }
+
+  get waiting(): boolean {
+    return !this.finished && this.ending !== null && this.working.length === 0
+  }
+
+  approval(requestId: string, method: string, params: Json): ApprovalRequest {
+    const request = approvalFromCodex(requestId, method, params)
+    const patch = method === 'item/fileChange/requestApproval' ? this.patches.get(str(params.itemId)) : undefined
+    const changes = patch && changesFromCodex(patch.raw, this.files.cwd, (path) => patch.before.get(path))
+    return changes?.length ? { ...request, summary: str(params.reason), paths: [...new Set([...changes.map((c) => c.path), ...request.paths])], changes } : request
+  }
+
+  helps(threadId: unknown): boolean {
+    return this.helpers.has(str(threadId))
+  }
+
+  helperNotification(method: string, params: Json): EngineEvent[] {
+    if (!this.helps(params.threadId)) return []
+    const item = str(obj(params.item).type)
+    const about = method.startsWith('item/') && (item ? HELPER_ITEMS.has(item) : method === 'item/fileChange/patchUpdated')
+    if (!(about || method === 'turn/diff/updated')) return []
+    return this.notification(method, params).filter((e) => e.type === 'file_changes')
+  }
+
+  private patch(id: string, raw: unknown) {
+    const patch = this.patches.get(id) ?? { raw, before: new Map() }
+    patch.raw = raw
+    for (const c of Array.isArray(raw) ? raw.map(obj) : []) {
+      for (const place of [str(c.path), str(obj(c.kind).move_path)]) {
+        const path = resolve(this.files.cwd, place)
+        if (place && !patch.before.has(path)) patch.before.set(path, this.files.read(path))
+      }
+    }
+    this.patches.set(id, patch)
+    return patch
+  }
+
+  private patched(id: string, raw: unknown, ok: boolean): EngineEvent[] {
+    const { before } = this.patch(id, raw)
+    this.patches.delete(id)
+    const changes = changesFromCodex(raw, this.files.cwd, (path) => before.get(path)).filter((c) => {
+      if (ok) return true
+      const now = this.files.read(c.path)
+      return now !== before.get(c.path) && (now === null) === (c.kind === 'delete')
+    })
+    const sure = changes.filter((c) => c.kind !== 'add' || before.get(c.path) === null)
+    this.unsure.push(...changes.filter((c) => !sure.includes(c)))
+    return sure.length ? [{ type: 'file_changes', changes: sure }] : []
+  }
+
+  private settle(diff: string): EngineEvent[] {
+    const sections = diff.split(/^(?=diff --git )/m)
+    const changes: FileChange[] = []
+    this.unsure = this.unsure.filter((c) => {
+      const section = sections.find((s) => c.path.endsWith('/' + (/^\+\+\+ b\/(.+)$/m.exec(s)?.[1] ?? '\n')))
+      if (!section) return true
+      const hunks = unifiedHunks(section)
+      changes.push(/^new file mode /m.test(section.slice(0, section.indexOf('\n@@'))) ? c : hunks.length ? fileChange({ path: c.path, kind: 'edit' }, joinHunks(hunks)) : unknownChange(c.path))
+      return false
+    })
+    return changes.length ? [{ type: 'file_changes', changes }] : []
+  }
+
+  private unsettled(): EngineEvent[] {
+    const changes = this.unsure.splice(0)
+    return changes.length ? [{ type: 'file_changes', changes }] : []
+  }
 
   notification(method: string, params: Json): EngineEvent[] {
     switch (method) {
       case 'item/agentMessage/delta':
-        return str(params.delta) ? [{ type: 'text_delta', text: str(params.delta) }] : []
+        if (!str(params.delta)) return []
+        if (str(params.itemId) !== this.speaking) this.paragraphs.next()
+        this.speaking = str(params.itemId)
+        return [{ type: 'text_delta', text: this.paragraphs.add(str(params.delta)) }]
+      case 'turn/plan/updated':
+        return [{ type: 'steps', steps: stepsFromCodex(params.plan) }]
+      case 'item/fileChange/patchUpdated':
+        this.patch(str(params.itemId), params.changes)
+        return []
+      case 'turn/diff/updated':
+        return this.settle(str(params.diff))
       case 'item/started': {
         const item = obj(params.item)
+        if (item.type === 'fileChange') this.patch(str(item.id), item.changes)
+        this.meet(item)
         if (!TOOL_ITEMS.has(str(item.type))) return []
         return [{ type: 'tool_start', toolCallId: str(item.id), name: str(item.type), summary: itemSummary(item) }]
       }
       case 'item/completed': {
         const item = obj(params.item)
+        this.meet(item)
         if (!TOOL_ITEMS.has(str(item.type))) return []
         const status = str(item.status)
-        return [{ type: 'tool_end', toolCallId: str(item.id), ok: status === '' || status === 'completed' }]
+        const ok = status === '' || status === 'completed'
+        const end: EngineEvent = { type: 'tool_end', toolCallId: str(item.id), ok }
+        return item.type === 'fileChange' ? [end, ...this.patched(str(item.id), item.changes, ok)] : [end]
       }
       case 'thread/tokenUsage/updated': {
         const last = obj(obj(params.tokenUsage).last)
@@ -59,14 +160,29 @@ export class CodexMapper {
         if (params.willRetry !== true) this.lastError = obj(params.error)
         return []
       case 'turn/completed':
-        return this.turnCompleted(obj(params.turn))
+        return this.end(this.turnCompleted(obj(params.turn)))
       default:
         return []
     }
   }
 
-  private turnCompleted(turn: Json): EngineEvent[] {
+  private meet(item: Json): void {
+    const ids = item.type === 'subAgentActivity' ? [item.agentThreadId] : item.type === 'collabAgentToolCall' && Array.isArray(item.receiverThreadIds) ? item.receiverThreadIds : []
+    for (const id of ids) if (str(id) && id !== this.threadId) this.helpers.add(str(id))
+  }
+
+  private end(ending: EngineEvent[]): EngineEvent[] {
+    this.ending = ending
+    return this.helpers.size === 0 && !this.stopRequested ? this.close() : []
+  }
+
+  close(): EngineEvent[] {
+    if (!this.waiting) return []
     this.finished = true
+    return [...this.unsettled(), ...(this.stopRequested ? [{ type: 'turn_end', reason: 'stopped' } as const] : this.ending!)]
+  }
+
+  private turnCompleted(turn: Json): EngineEvent[] {
     const status = str(turn.status)
     if (this.stopRequested) return [{ type: 'turn_end', reason: 'stopped' }]
     if (status === 'completed') return [{ type: 'turn_end', reason: 'completed' }]
@@ -77,9 +193,38 @@ export class CodexMapper {
   connectionLost(detail: string): EngineEvent[] {
     if (this.finished) return []
     this.finished = true
-    if (this.stopRequested) return [{ type: 'turn_end', reason: 'stopped' }]
-    return [{ type: 'error', kind: 'crashed', message: detail.slice(-500) }]
+    const rest = this.unsettled()
+    if (this.stopRequested) return [...rest, { type: 'turn_end', reason: 'stopped' }]
+    return [...rest, { type: 'error', kind: 'crashed', message: detail.slice(-500) }]
   }
+}
+
+export function changesFromCodex(changes: unknown, cwd: string, before: Files['read'] = () => null): FileChange[] {
+  if (!Array.isArray(changes)) return []
+  return changes.flatMap((raw): FileChange[] => {
+    const c = obj(raw)
+    const kind = obj(c.kind)
+    if (!str(c.path)) return []
+    const path = resolve(cwd, str(c.path))
+    if (kind.type === 'delete') return [wholeFile(path, 'delete', str(c.diff))]
+    if (kind.type === 'add') {
+      const old = before(path)
+      const added = wholeFile(path, 'add', str(c.diff))
+      return [old === null ? added : old === undefined ? { ...added, kind: 'edit' } : compare(path, old, str(c.diff)) ?? added]
+    }
+    const moved = str(kind.move_path)
+    const diff = moved ? str(c.diff).replace(/\n*Moved to: [^\n]*\s*$/, '\n') : str(c.diff)
+    const to = moved ? resolve(cwd, moved) : path
+    return [fileChange({ path: to, kind: 'edit', from: to === path ? null : path }, joinHunks(unifiedHunks(diff)))]
+  })
+}
+
+function stepsFromCodex(plan: unknown): Step[] {
+  const status: Record<string, Step['status']> = { inProgress: 'in_progress', completed: 'done' }
+  return (Array.isArray(plan) ? plan : []).flatMap((p) => {
+    const text = str(obj(p).step).trim()
+    return text ? [{ text, status: status[str(obj(p).status)] ?? 'pending' }] : []
+  })
 }
 
 export function approvalFromCodex(requestId: string, method: string, params: Json): ApprovalRequest {

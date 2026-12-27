@@ -1,28 +1,38 @@
-import { useEffect, useState } from 'react'
-import type { ConversationView, Message, Run } from '../../../../contracts/conversation.js'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import type { ChangedFile, ConversationView, FileRef, Message, Run } from '../../../../contracts/conversation.js'
 import type { ApprovalRequest, EngineId } from '../../../../contracts/engine.js'
-import type { Artifact, Reminder } from '../../../../contracts/workspace.js'
+import type { Artifact, Plan, Reminder, SentQuestion } from '../../../../contracts/workspace.js'
 import type { TextKey } from '../i18n/index.js'
 import markUrl from '../assets/cord-mark.svg'
+import { hasWords, type Stage } from '../../../shared/markdown.js'
 import { signedBack, signedOutAt, stopCard, stopKind } from '../lib/agent.js'
 import { call } from '../lib/api.js'
-import { approvalLabel } from '../lib/approval.js'
+import { approvalLabel, hintsMode } from '../lib/approval.js'
+import { engineInitials } from '../lib/labels.js'
+import { share } from '../lib/live.js'
 import { engineName, useStore, useT, type T } from '../lib/store.js'
+import { refetch, type Act } from '../lib/talk.js'
+import { ChangedFiles, FilesToChange } from './ChangedFiles.js'
 import { UserText } from './FileRefs.js'
+import { useCopied } from './copy.js'
 import { ClockIcon, FileIcon, RefreshIcon } from './icons.js'
+import { OnceButton } from './OnceButton.js'
+import { Reply } from './Reply.js'
+import { Steps } from './Steps.js'
 
-export type Act = (action: () => Promise<unknown>) => Promise<unknown>
 export type Variant = 'main' | 'session'
 
-export function AssistantText({ text, loading, copy }: { text: string; loading?: boolean; copy?: boolean }) {
+export function AssistantText({ text, loading, reply, copy, children }: { text?: string; loading?: boolean; reply?: React.ReactNode; copy?: React.ReactNode; children?: React.ReactNode }) {
   const t = useT()
   return (
     <div className="msg-a">
       <img src={markUrl} alt="" />
       <div className="body">
         <div className="who">{t('left.assistant')}</div>
-        <div className={`text ${loading ? 'loading' : ''}`}>{text}</div>
-        {copy && <CopyButton text={text} />}
+        {text && <div className={`text ${loading ? 'loading' : ''}`}>{text}</div>}
+        {reply}
+        {children}
+        {copy}
       </div>
     </div>
   )
@@ -44,17 +54,12 @@ function SessionAssistant({ text }: { text: string }) {
   )
 }
 
-export function CopyButton({ text }: { text: string }) {
+function CopyButton({ text, stage }: { text: string; stage?: Stage }) {
   const t = useT()
-  const [copied, setCopied] = useState(false)
-  useEffect(() => {
-    if (!copied) return
-    const timer = setTimeout(() => setCopied(false), 2000)
-    return () => clearTimeout(timer)
-  }, [copied])
+  const [copied, copy] = useCopied()
   return (
     <div className="msg-tools" role="group" aria-label={t('msg.tools')}>
-      <button className="text-btn h-plain" onClick={() => void navigator.clipboard.writeText(text).then(() => setCopied(true))}>
+      <button className="text-btn h-plain" onClick={() => copy({ reply: text, stage })}>
         {copied ? t('msg.copied') : t('msg.copy')}
       </button>
     </div>
@@ -65,7 +70,7 @@ export function EngineAvatar({ engine }: { engine: EngineId }) {
   const t = useT()
   return (
     <span className="avatar-engine" aria-hidden="true">
-      {t(engine === 'codex' ? 'engine.codex.ini' : 'engine.claude_code.ini')}
+      {engineInitials(t, engine)}
     </span>
   )
 }
@@ -90,101 +95,67 @@ function FileCard({ artifact }: { artifact: Artifact }) {
   )
 }
 
-export function Timeline({ view, act, variant }: { view: ConversationView; act: Act; variant: Variant }) {
-  const t = useT()
-  const workspaces = useStore((s) => s.workspaces)
-  const runsByReply = new Map(view.runs.map((r) => [r.replyMessageId, r]))
-  const latestRun = view.runs.at(-1)
-  const queued = view.messages.filter((m): m is Extract<Message, { author: 'user' }> => m.author === 'user' && m.delivery === 'queued')
-  const items: React.ReactNode[] = []
-  const session = variant === 'session'
+function useByRun<X extends { runId: string | null }>(list: X[]): Map<string | null, X[]> {
+  const last = useRef(new Map<string | null, X[]>())
+  return useMemo(() => {
+    const next = new Map<string | null, X[]>()
+    for (const x of list) {
+      const own = next.get(x.runId)
+      if (own) own.push(x)
+      else next.set(x.runId, [x])
+    }
+    for (const [runId, own] of next) next.set(runId, share(last.current.get(runId), own))
+    return (last.current = next)
+  }, [list])
+}
+const NONE: never[] = []
 
-  for (const m of view.messages) {
-    if (m.author === 'user') {
-      if (m.delivery === 'sent')
-        items.push(
-          <div key={m.id} className={session ? 's-user' : 'msg-u'}>
-            {session ? <UserText message={m} /> : <div className="bubble">{m.text}</div>}
-          </div>
-        )
+export function Timeline({ view, shown, act, variant }: { view: ConversationView;  shown: number; act: Act; variant: Variant }) {
+  const t = useT()
+  const itemId = view.conversation.workItemId
+  const folder = useStore((s) => (itemId ? s.workspaces.find((w) => w.items.some((i) => i.id === itemId))?.workspace.folder : s.settings?.defaultFolder) ?? null)
+  const runs = useMemo(() => new Map(view.runs.map((r) => [r.replyMessageId, r])), [view.runs])
+  const reminders = useMemo(() => new Map(view.reminders.map((r) => [r.messageId, r])), [view.reminders])
+  const tools = useByRun(view.tools)
+  const files = useByRun(view.artifacts)
+  const changed = useByRun(view.changedFiles)
+  const plans = useByRun(view.plans)
+  const sent = useByRun(view.sentQuestions)
+  const approvals = useByRun(view.pendingApprovals)
+  const latest = view.runs.at(-1)
+  const conversationId = view.conversation.id
+  const items: React.ReactNode[] = []
+  const queued: UserMessage[] = []
+
+  for (const m of view.messages.slice(-shown)) {
+    if (m.author === 'user' && m.delivery === 'queued') {
+      queued.push(m)
       continue
     }
-    if (m.author === 'note') {
-      items.push(
-        m.kind === 'joined' ? (
-          <div key={m.id} className="sys-line">
-            {m.text}
-          </div>
-        ) : (
-          <div key={m.id} className="s-note">
-            <RefreshIcon />
-            <span>{m.text}</span>
-          </div>
-        )
-      )
-      continue
-    }
-    if (m.author === 'assistant') {
-      items.push(session ? <SessionAssistant key={m.id} text={m.text} /> : <AssistantText key={m.id} text={m.text} />)
-      const reminder = view.reminders.find((r) => r.messageId === m.id)
-      if (reminder) items.push(<ReminderButton key={reminder.id} reminder={reminder} act={act} />)
-      if (m.signedOut) items.push(<SignInButton key={m.id + '-signin'} engine={m.signedOut} since={m.createdAt} />)
-      continue
-    }
-    const run = runsByReply.get(m.id)
-    const live = run && (run.status === 'running' || run.status === 'stopping')
-    const isLatest = run?.id === latestRun?.id
-    if (session) {
-      const files = run ? view.artifacts.filter((a) => a.runId === run.id) : []
-      const work = run ? workLine(t, run, view.tools.filter((x) => x.runId === run.id).length, files.length) : null
-      if (m.text || files.length > 0)
-        items.push(
-          <div key={m.id} className="s-msg">
-            <EngineAvatar engine={m.engine} />
-            <div className="col">
-              <div className="who">{engineName(t, m.engine)}</div>
-              {work && (
-                <div className="work">
-                  <ClockIcon />
-                  {work}
-                </div>
-              )}
-              {m.text && <div className="bubble">{m.text}</div>}
-              {files.map((f) => (
-                <FileCard key={f.id} artifact={f} />
-              ))}
-              {m.text && isLatest && !live && <CopyButton text={m.text} />}
-            </div>
-          </div>
-        )
-    } else {
-      if (m.text) items.push(<AssistantText key={m.id} text={m.text} copy={isLatest && !live} />)
-      else if (run?.status === 'running') items.push(<AssistantText key={m.id} text={t('main.thinking')} loading />)
-    }
+    const run = m.author === 'agent' ? runs.get(m.id) : undefined
+    const isLatest = !!run && run === latest
+    const of = <X,>(groups: Map<string | null, X[]>): X[] => (run && groups.get(run.id)) || NONE
+    items.push(
+      <MessageRow
+        key={m.id}
+        message={m}
+        run={run}
+        isLatest={isLatest}
+        reminder={reminders.get(m.id)}
+        tools={of(tools).length}
+        files={of(files)}
+        changed={of(changed)}
+        plans={of(plans)}
+        sent={of(sent)}
+        folder={folder}
+        act={act}
+        variant={variant}
+      />
+    )
     if (!run) continue
-    for (const plan of view.plans.filter((p) => p.runId === run.id && p.status !== 'applied'))
-      items.push(
-        <div key={plan.id} className="msg-act">
-          <button className="btn-primary h-primary" disabled={plan.status === 'expired'} onClick={() => useStore.getState().set({ card: { kind: 'plan', planId: plan.id } })}>
-            {t(plan.status === 'expired' ? 'plan.expired' : 'plan.open')}
-          </button>
-        </div>
-      )
-    const sent = view.sentQuestions.filter((q) => q.runId === run.id)
-    const targets = [...new Set(sent.map((q) => q.workItemId))]
-    for (const id of targets) {
-      const title = workspaces.flatMap((w) => w.items).find((i) => i.id === id)?.title
-      if (!title) continue
-      items.push(
-        <div key={`${run.id}:enter:${id}`} className="msg-act">
-          <button className="btn-primary h-primary" onClick={() => void act(() => useStore.getState().openSession(id))}>
-            {t('session.enter', { title })}
-          </button>
-        </div>
-      )
-    }
-    for (const p of view.pendingApprovals.filter((a) => a.runId === run.id))
-      items.push(<ApprovalCard key={`${run.id}:${p.request.requestId}`} run={run} request={p.request} act={act} />)
+    if (isLatest && view.steps.length > 0) items.push(<Steps key={`${run.id}:steps`} steps={view.steps} running={going(run)} />)
+    for (const p of of(approvals))
+      items.push(<ApprovalCard key={`${run.id}:${p.request.requestId}`} run={run} request={p.request} conversationId={conversationId} folder={folder} act={act} />)
     if (isLatest) {
       const card = runCard(t, run, view, act, variant)
       if (card) items.push(<div key={`${run.id}:card`}>{card}</div>)
@@ -197,14 +168,139 @@ export function Timeline({ view, act, variant }: { view: ConversationView; act: 
         <UserText message={q}>
           <div className="meta">
             <span>{t('msg.queued')}</span>
-            <button className="text-btn h-plain" onClick={() => void act(() => call('message.withdraw', { messageId: q.id }))}>
+            <OnceButton className="text-btn h-plain" go={() => act(() => call('message.withdraw', { messageId: q.id }))}>
               {t('msg.withdraw')}
-            </button>
+            </OnceButton>
           </div>
         </UserText>
       </div>
     )
   return <>{items}</>
+}
+
+const going = (run: Run | undefined): boolean => run?.status === 'running' || run?.status === 'stopping'
+
+type UserMessage = Extract<Message, { author: 'user' }>
+
+function UserRow({ message: m, variant }: { message: UserMessage; variant: Variant }) {
+  return variant === 'session' ? (
+    <div className="s-user">
+      <UserText message={m} />
+    </div>
+  ) : (
+    <div className="msg-u">
+      <div className="bubble">{m.text}</div>
+    </div>
+  )
+}
+
+export function SendingRow({ conversationId, text, refs, variant }: { conversationId: string; text: string; refs: FileRef[]; variant: Variant }) {
+  return <UserRow message={{ author: 'user', id: 'sending', conversationId, text, refs, files: refs.map((r) => r.path), delivery: 'sent', createdAt: 0 }} variant={variant} />
+}
+
+interface RowProps {
+  message: Message
+  run: Run | undefined
+  isLatest: boolean
+  reminder: Reminder | undefined
+  tools: number
+  files: Artifact[]
+  changed: ChangedFile[]
+  plans: Plan[]
+  sent: SentQuestion[]
+  folder: string | null
+  act: Act
+  variant: Variant
+}
+
+const MessageRow = memo(function MessageRow({ message: m, run, isLatest, reminder, tools, files, changed, plans, sent, folder, act, variant }: RowProps) {
+  const t = useT()
+  const session = variant === 'session'
+  if (m.author === 'user') return <UserRow message={m} variant={variant} />
+  if (m.author === 'note')
+    return m.kind === 'joined' ? (
+      <div className="sys-line">{m.text}</div>
+    ) : (
+      <div className="s-note">
+        <RefreshIcon />
+        <span>{m.text}</span>
+      </div>
+    )
+  if (m.author === 'assistant')
+    return (
+      <>
+        {session ? <SessionAssistant text={m.text} /> : <AssistantText text={m.text} />}
+        {reminder && <ReminderButton reminder={reminder} act={act} />}
+        {m.signedOut && <SignInButton engine={m.signedOut} since={m.createdAt} />}
+      </>
+    )
+
+  const live = going(run)
+  const stage = live ? 'live' : run && run.status !== 'completed' ? 'cut' : undefined
+  const words = hasWords(m.text, stage)
+  const copy = words && isLatest && !live && <CopyButton text={m.text} stage={stage} />
+  const reply = words && <Reply text={m.text} stage={stage} conversationId={m.conversationId} from={m.id} folder={folder} className={session ? 'bubble' : 'text'} />
+  const edited = live ? NONE : changed
+  const work = session && run ? workLine(t, run, tools, files.length) : null
+  const targets = [...new Set(sent.map((q) => q.workItemId))]
+  return (
+    <>
+      {session
+        ?
+          (words || files.length > 0 || edited.length > 0) && (
+            <div className="s-msg">
+              <EngineAvatar engine={m.engine} />
+              <div className="col">
+                <div className="who">{engineName(t, m.engine)}</div>
+                {work && (
+                  <div className="work">
+                    <ClockIcon />
+                    {work}
+                  </div>
+                )}
+                {reply}
+                <ChangedFiles files={edited} folder={folder} />
+                {files.map((f) => (
+                  <FileCard key={f.id} artifact={f} />
+                ))}
+                {copy}
+              </div>
+            </div>
+          )
+        : words || edited.length > 0
+          ? (
+            <AssistantText reply={reply} copy={copy}>
+              <ChangedFiles files={edited} folder={folder} />
+            </AssistantText>
+          )
+          : run?.status === 'running' && <AssistantText text={t('main.thinking')} loading />}
+      {plans
+        .filter((p) => p.status !== 'applied')
+        .map((plan) => (
+          <div key={plan.id} className="msg-act">
+            <button className="btn-primary h-primary" disabled={plan.status === 'expired'} onClick={() => useStore.getState().set({ card: { kind: 'plan', planId: plan.id } })}>
+              {t(plan.status === 'expired' ? 'plan.expired' : 'plan.open')}
+            </button>
+          </div>
+        ))}
+      {targets.map((id) => (
+        <EnterButton key={id} workItemId={id} act={act} />
+      ))}
+    </>
+  )
+})
+
+function EnterButton({ workItemId, act }: { workItemId: string; act: Act }) {
+  const t = useT()
+  const title = useStore((s) => s.workspaces.flatMap((w) => w.items).find((i) => i.id === workItemId)?.title)
+  if (!title) return null
+  return (
+    <div className="msg-act">
+      <OnceButton className="btn-primary h-primary" go={() => act(() => useStore.getState().openSession(workItemId))}>
+        {t('session.enter', { title })}
+      </OnceButton>
+    </div>
+  )
 }
 
 function ReminderButton({ reminder, act }: { reminder: Reminder; act: Act }) {
@@ -221,9 +317,9 @@ function ReminderButton({ reminder, act }: { reminder: Reminder; act: Act }) {
   }
   return (
     <div className="msg-act">
-      <button className="btn-primary h-primary" onClick={() => void act(go)}>
+      <OnceButton className="btn-primary h-primary" go={() => act(go)}>
         {t(deliver ? 'reminder.deliverBtn' : 'reminder.doNow')}
-      </button>
+      </OnceButton>
     </div>
   )
 }
@@ -265,7 +361,7 @@ function useRecheck(waiting: boolean, since: number) {
 function runCard(t: T, run: Run, view: ConversationView, act: Act, variant: Variant): React.ReactNode {
   const engine = engineName(t, run.engine)
   const conversationId = view.conversation.id
-  if (run.status === 'running' || run.status === 'stopping') {
+  if (going(run)) {
     const stopping = run.status === 'stopping'
     return (
       <div className="card center" role="status">
@@ -315,7 +411,7 @@ function StoppedCard({ run, view, act, variant }: { run: Run; view: Conversation
   const press = async (action: () => Promise<unknown>, kind: 'check' | 'go') => {
     setBusy(kind)
     try {
-      await action()
+      if ((await action()) === true) await refetch(conversationId)
     } finally {
       setBusy((now) => (now === kind ? null : now))
     }
@@ -365,23 +461,24 @@ function StoppedCard({ run, view, act, variant }: { run: Run; view: Conversation
   )
 }
 
-function ApprovalCard({ run, request, act }: { run: Run; request: ApprovalRequest; act: Act }) {
+function ApprovalCard({ run, request, conversationId, folder, act }: { run: Run; request: ApprovalRequest; conversationId: string; folder: string | null; act: Act }) {
   const t = useT()
   const [sent, setSent] = useState(false)
   const engine = engineName(t, run.engine)
+  const changes = request.changes ?? []
   const detail = [
     request.summary,
-    ...request.paths.map((p) => t('approve.path.line', { value: p })),
+    ...(changes.length > 0 ? [] : request.paths).map((p) => t('approve.path.line', { value: p })),
     ...(request.command && request.command !== request.summary ? [t('approve.command.line', { value: request.command })] : [])
   ]
     .filter(Boolean)
     .join('\n')
   const answer = (decision: 'approve' | 'deny') => {
     setSent(true)
-    void act(() => call('approval.respond', { runId: run.id, requestId: request.requestId, decision })).finally(() => setSent(false))
+    void act(() => call('approval.respond', { runId: run.id, requestId: request.requestId, decision })).then((ok) => ok || setSent(false))
   }
   return (
-    <div className="card" role="group">
+    <div className="card" role="group" data-approval>
       <EngineAvatar engine={run.engine} />
       <span className="main-col">
         <span className="title-line">
@@ -389,7 +486,12 @@ function ApprovalCard({ run, request, act }: { run: Run; request: ApprovalReques
           <span className="chip warn">{t('approve.chip')}</span>
         </span>
         <span className="sub">{t('approve.sub', { mode: approvalLabel(t, run.engine, run.approvalMode) })}</span>
-        {detail && <div className="detail">{detail}</div>}
+        {request.kind === 'plan' ? (
+          <Reply text={request.summary} conversationId={conversationId} from={request.requestId} folder={folder} className="detail" />
+        ) : (
+          detail && <div className="detail">{detail}</div>
+        )}
+        {changes.length > 0 && <FilesToChange changes={changes} folder={folder} />}
         <div className="btns">
           <button className="btn-sm-primary h-primary" disabled={sent} onClick={() => answer('approve')}>
             {t('approve.allow')}
@@ -398,6 +500,7 @@ function ApprovalCard({ run, request, act }: { run: Run; request: ApprovalReques
             {t('approve.deny')}
           </button>
         </div>
+        {hintsMode(run.engine, run.approvalMode, request) && <span className="sub">{t('approve.hint')}</span>}
       </span>
     </div>
   )

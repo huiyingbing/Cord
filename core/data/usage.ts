@@ -3,6 +3,7 @@ import type { CoreApi, CoreChange, CoreDeps } from '../../contracts/core.js'
 import { AppUsageEvent, UsageRecord, type UsageEvent } from '../../contracts/usage.js'
 import type { Plan, PlanConfig, PlanItem, WorkItem } from '../../contracts/workspace.js'
 import { localDate } from '../assistant/instructions.js'
+import { dependenciesChanged } from '../db/plan-config.js'
 import { localTime, usageCutoff } from './dates.js'
 
 type UsageApi = Pick<CoreApi, 'recordUsage' | 'listUsage' | 'exportUsageCsv' | 'clearUsage'>
@@ -35,7 +36,7 @@ const editable = ['title', 'description', 'engine', 'model', 'start', 'due', 'pr
 
 export function changedFields(before: PlanItem | WorkItem, after: PlanItem | WorkItem) {
   return editable.filter(key => key === 'dependsOn'
-    ? before.dependsOn.length !== after.dependsOn.length || before.dependsOn.some((id, i) => id !== after.dependsOn[i])
+    ? dependenciesChanged(before.dependsOn, after.dependsOn)
     : before[key] !== after[key])
 }
 
