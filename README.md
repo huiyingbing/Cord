@@ -56,6 +56,8 @@ The app is available in English and Simplified Chinese.
 
 You need an Apple silicon Mac with macOS 27 or later, Node.js 22.12 or later, and [Codex](https://openai.com/codex/) or [Claude Code](https://claude.com/product/claude-code), installed and signed in. You can start with one and add the other later.
 
+To check for Node.js, run `node -v` in Terminal. If it isn’t found or the version is older than 22.12, install the LTS version from [nodejs.org](https://nodejs.org/en/download), then open a new Terminal window.
+
 ```bash
 git clone https://github.com/huiyingbing/Cord.git
 cd Cord
