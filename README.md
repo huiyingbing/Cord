@@ -70,9 +70,15 @@ npm run dev
 
 To build a `.dmg` in `release/`, run `npm run package`. The build isn’t notarized.
 
-## Privacy
+## Privacy and permissions
 
-Conversations, notes and settings stay on your Mac, and Cord has no server of its own. What you send goes to OpenAI or Anthropic through their own command-line tools, under your existing account. Cord doesn’t collect passwords or copy sign-in credentials.
+**What stays on your Mac.** Conversations, notes, settings and a usage log. Cord has no server and collects no analytics. It doesn’t encrypt this data itself. You can export your data or clear the usage log in Settings › Data & privacy.
+
+**What goes to your agents’ providers.** Your chats are sent to the providers of the agents you use (such as Codex and Claude Code). Each turn also includes your custom instructions, memory and the relevant Workspace notes, along with anything the agent reads from your files. Cord may send a short request of its own to summarize progress or update a reminder. Everything goes through each agent’s official tool under your own account, so that provider’s privacy terms apply. Your name and photo in Cord aren’t sent.
+
+**What agents can do.** Depending on the approval mode, an agent can edit and delete files, run commands and go online. Cord follows each agent’s own rules and adds no limits, so an agent may read files outside the Workspace folder. If you’re unsure, choose a mode that asks you first, and keep a backup of important files.
+
+**Sign-in.** You sign in through each agent’s official tool. Cord never asks for your password or copies your credentials.
 
 ## Architecture
 
