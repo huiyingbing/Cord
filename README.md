@@ -89,6 +89,6 @@ Cord is an early version built for personal use. Data formats may change between
 
 ## License
 
-No open-source license is included at this time.
+Cord is licensed under the [Apache License 2.0](LICENSE). The license doesn’t cover the Codex and Claude logos.
 
 Cord is not affiliated with, endorsed by or sponsored by OpenAI, Anthropic or Atlassian. Codex, Claude, Jira and their logos are trademarks of their respective owners.
