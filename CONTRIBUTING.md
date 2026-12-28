@@ -24,7 +24,10 @@ Pull requests aren’t merged directly. This repository is published from a sepa
 
 To run Cord locally, follow [Getting started](README.md#getting-started). Before you share a change:
 
-- run `npm run build`, which checks types and translations
+- add or update a test when behavior changes
+- run `npm test`, which checks types, translations and behavior, and opens the app briefly
 - add any new interface text to both `en.json` and `zh.json` in `app/renderer/src/i18n`
+
+Tests never contact Codex or Claude Code. They replay recordings kept in `engines/*/fixtures`, made from sessions in Chinese with account details removed. A further set of acceptance tests isn’t in this repository yet.
 
 By contributing, you agree that your work is licensed under the [Apache License 2.0](LICENSE).

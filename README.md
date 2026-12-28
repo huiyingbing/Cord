@@ -88,9 +88,11 @@ Cord is built with Electron, React, TypeScript and SQLite.
 
 The interface is sandboxed with no Node access, and every call it makes is validated. Agents write back through a token-protected MCP server that listens only on `127.0.0.1`.
 
+Tests sit next to the code they cover, with real-window tests in `e2e`. Run them all with `npm test`.
+
 ## Status
 
-Cord is an early version built for personal use. Data formats may change between releases, and the automated tests aren’t in this repository yet.
+Cord is an early version built for personal use. Data formats may change between releases.
 
 Found a bug or have an idea? See [Contributing](CONTRIBUTING.md).
 
