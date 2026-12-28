@@ -94,15 +94,13 @@ export function createCoordinator(db: Database.Database, deps: CoreDeps, notify:
   }
 
   function finish(current: ActiveRun, outcome: Outcome) {
-    const { run, workItemId } = current.dispatch
+    const { run } = current.dispatch
     if (active.get(run.conversationId) !== current) return
     const autoRetry = current.canRetry && outcome.status === 'failed'
       && (outcome.errorKind === 'network' || outcome.errorKind === 'provider_error')
-    const { next, usage, notice } = store.finish(current.dispatch, outcome, autoRetry)
+    const { next, usage, notice, summary } = store.finish(current.dispatch, outcome, autoRetry, current.skipSummary)
     active.delete(run.conversationId)
-    if (workItemId !== null && outcome.status === 'completed' && !current.skipSummary) {
-      jobs.enqueue(run, workItemId)
-    }
+    if (summary) jobs.enqueue(summary)
     if (next) launch(next, { canRetry: !autoRetry })
     notify(runChange(run))
     if (usage) notify(usage)
@@ -310,7 +308,7 @@ export function createCoordinator(db: Database.Database, deps: CoreDeps, notify:
     },
     updateProgress(run: Dispatch['run'], workItemId: string, text: string) {
       const current = requireActiveRun(run)
-      writeProgress(run, workItemId, text, run.engine)
+      writeProgress({ run, workItemId }, text)
       current.skipSummary = true
     },
     askUser(run: Dispatch['run'], question: string) {

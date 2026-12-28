@@ -294,10 +294,7 @@ export async function createServices(options: ServicesOptions) {
       return undefined
     },
     'memory.get': () => cord.getMemory().text,
-    'memory.set': ({ text }) => {
-      cord.setMemory(text)
-      return undefined
-    },
+    'memory.set': ({ text, base }) => cord.setMemory(text, base).text,
 
     'workspace.reminder': ({ workspaceId }) => cord.getOverviewReminder(workspaceId),
     'workspace.deliver': ({ workspaceId }) => cord.deliverWorkspace(workspaceId),
@@ -337,7 +334,7 @@ export async function createServices(options: ServicesOptions) {
     'progress.write': ({ workItemId, text }) => cord.writeProgress(workItemId, text),
     'workItem.setStatus': ({ workItemId, status, entry }) => cord.setWorkItemStatus(workItemId, status, entry),
     'record.get': ({ workspaceId }) => cord.getWorkspaceRecord(workspaceId),
-    'record.set': ({ workspaceId, text }) => cord.setWorkspaceRecord(workspaceId, text),
+    'record.set': ({ workspaceId, text, base }) => cord.setWorkspaceRecord(workspaceId, text, base),
     'workItem.activity': () => cord.listItemActivity(),
     'workItem.enter': ({ workItemId }) => cord.enterWorkItem(workItemId),
     'workItem.update': ({ workItemId, patch, entry }) => cord.updateWorkItem(workItemId, patch, entry),

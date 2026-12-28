@@ -3,6 +3,7 @@ import type { CoreApi, CoreChange, CoreDeps } from '../../contracts/core.js'
 import type { EngineId } from '../../contracts/engine.js'
 import type { UserMemory } from '../../contracts/workspace.js'
 import { authorNames, recordDate } from '../data/signatures.js'
+import { keepAdded } from './note-text.js'
 
 type UserApi = Pick<CoreApi, 'getCustomInstructions' | 'setCustomInstructions' | 'getMemory' | 'setMemory'>
 
@@ -22,11 +23,15 @@ export function createUserStore(db: Database.Database, deps: CoreDeps, notify: (
       notify({ entity: 'settings', id: null })
     },
     getMemory: () => getMemory(db),
-    setMemory(text) {
-      const updatedAt = deps.now()
-      db.prepare('UPDATE user_memory SET text = ?, updatedAt = ? WHERE singleton = 1').run(text, updatedAt)
+    setMemory(text, base) {
+      const saved = db.transaction(() => {
+        const merged = keepAdded(text, base, getMemory(db).text)
+        const updatedAt = deps.now()
+        db.prepare('UPDATE user_memory SET text = ?, updatedAt = ? WHERE singleton = 1').run(merged, updatedAt)
+        return { text: merged, updatedAt }
+      }).immediate()
       notify({ entity: 'memory', id: null })
-      return { text, updatedAt }
+      return saved
     }
   }
 

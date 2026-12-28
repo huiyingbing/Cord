@@ -11,7 +11,7 @@ import { assistantId, ensureItemSession, getConversation, saveItemMode } from '.
 import { insertAssistantMessage } from './entries.js'
 import { getDefaultFolder, getWorkModelContext } from './settings.js'
 import { getCustomInstructions, getMemory } from './user.js'
-import { prepareLatestProgress } from './work-results.js'
+import { prepareLatestProgress, summaryOutdated, type SummaryJob } from './work-results.js'
 import { getWorkspace, getWorkItemFolder, readWorkspaces, workspaceOf } from './workspace-data.js'
 
 const fileRefs = FileRef.array()
@@ -36,6 +36,9 @@ export type Outcome =
 
 export function createRunStore(db: Database.Database, deps: CoreDeps) {
   const latestProgress = prepareLatestProgress(db)
+  const latestProgressSeq = db.prepare<[string], { seq: number }>(
+    'SELECT seq FROM progress WHERE workItemId = ? ORDER BY seq DESC LIMIT 1'
+  )
   const active = db.prepare(`
     SELECT 1 FROM run WHERE conversationId = ? AND status IN ('running', 'stopping')
   `)
@@ -250,8 +253,8 @@ export function createRunStore(db: Database.Database, deps: CoreDeps) {
     return insertAssistantMessage(db, deps, main, text, now, run.engine)
   }
 
-  const finish = db.transaction((dispatch: Dispatch, outcome: Outcome, autoRetry: boolean) => {
-    const { run, config } = dispatch
+  const finish = db.transaction((dispatch: Dispatch, outcome: Outcome, autoRetry: boolean, skipSummary = false) => {
+    const { run, config, workItemId } = dispatch
     const { conversationId, id } = run
     const errorKind = outcome.status === 'failed' ? outcome.errorKind : null
     const endedAt = deps.now()
@@ -272,10 +275,13 @@ export function createRunStore(db: Database.Database, deps: CoreDeps) {
     }
     const usage = errorKind === null ? null : insertUsage(db, deps, endedAt, {
       event: 'engine_error', engine: run.engine, kind: errorKind, interrupted: !autoRetry
-    }, dispatch.workItemId === null ? null : workspaceOf(db, dispatch.workItemId), dispatch.workItemId)
-    const notice = errorKind === 'not_logged_in' && dispatch.workItemId !== null
-      ? reportSignedOut(run, dispatch.workItemId, endedAt) : null
-    return { finished, next, usage, notice }
+    }, workItemId === null ? null : workspaceOf(db, workItemId), workItemId)
+    const notice = errorKind === 'not_logged_in' && workItemId !== null
+      ? reportSignedOut(run, workItemId, endedAt) : null
+    const summary = workItemId !== null && outcome.status === 'completed' && !skipSummary
+      ? { run: finished, workItemId, progressSeq: latestProgressSeq.get(workItemId)?.seq ?? 0 }
+      : null
+    return { finished, next, usage, notice, summary }
   })
 
   const recover = db.transaction(() => {
@@ -291,7 +297,9 @@ export function createRunStore(db: Database.Database, deps: CoreDeps) {
   return {
     hasActiveRun: (conversationId: string) => !!active.get(conversationId),
     hasSession: (id: string) => !!db.prepare('SELECT 1 FROM conversation WHERE id = ?').get(id),
-    summaryContext: db.transaction((run: Run, workItemId: string) => {
+    summaryContext: db.transaction((job: SummaryJob) => {
+      if (summaryOutdated(db, job)) return null
+      const { run, workItemId } = job
       const messages = db.prepare<[string, string], { author: string; text: string }>(`
         SELECT author, text FROM message WHERE conversationId = ?
           AND seq <= (SELECT seq FROM message WHERE id = ?)

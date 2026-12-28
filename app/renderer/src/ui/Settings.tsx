@@ -18,7 +18,6 @@ import { useNow } from '../lib/now.js'
 import { pickerNote } from '../lib/picker.js'
 import { limits, percentUsed, planName, quotaNote, resetText } from '../lib/quota.js'
 import { ENGINES, engineName, goAssistant, tildePath, useChanges, useModelLabel, useStore, useT, type SettingsTab } from '../lib/store.js'
-import { keepAdded } from '../lib/text.js'
 import { AgentLogo } from './AgentLogo.js'
 import { optionLabel } from './Composer.js'
 import { DataPage } from './DataPage.js'
@@ -310,9 +309,9 @@ function LoginCard({ engine }: { engine: EngineId }) {
 }
 
 const NOTE = {
-  instr: { get: 'instructions.get', set: 'instructions.set', label: 'set.instr.label', placeholder: 'set.instr.placeholder', empty: 'set.instr.empty', notes: ['set.instr.note1', 'set.instr.note2'] },
-  memory: { get: 'memory.get', set: 'memory.set', label: 'set.memory.label', placeholder: 'set.memory.placeholder', empty: 'set.memory.empty', notes: ['set.memory.note1', 'set.memory.note2', 'set.memory.note3'] }
-} as const satisfies Record<string, { get: string; set: string; label: TextKey; placeholder: TextKey; empty: TextKey; notes: readonly TextKey[] }>
+  instr: { get: 'instructions.get', label: 'set.instr.label', placeholder: 'set.instr.placeholder', empty: 'set.instr.empty', notes: ['set.instr.note1', 'set.instr.note2'] },
+  memory: { get: 'memory.get', label: 'set.memory.label', placeholder: 'set.memory.placeholder', empty: 'set.memory.empty', notes: ['set.memory.note1', 'set.memory.note2', 'set.memory.note3'] }
+} as const satisfies Record<string, { get: string; label: TextKey; placeholder: TextKey; empty: TextKey; notes: readonly TextKey[] }>
 
 const drafts: { instr?: { text: string; saved: string }; memory?: { text: string; saved: string } } = {}
 
@@ -350,10 +349,8 @@ function NoteEditor({ kind }: { kind: 'instr' | 'memory' }) {
     setError(null)
     try {
       let next = text
-      if (kind === 'memory') {
-        next = keepAdded(text, saved, await call('memory.get', undefined))
-      }
-      await call(spec.set, { text: next })
+      if (kind === 'memory') next = await call('memory.set', { text, base: saved })
+      else await call('instructions.set', { text })
       edit({ text: next, saved: next })
     } catch (e) {
       setError(explain(t, e))

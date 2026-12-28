@@ -4,6 +4,7 @@ import type { EngineId } from '../../contracts/engine.js'
 import type { Translate } from '../../contracts/i18n.js'
 import type { WorkspaceRecord } from '../../contracts/workspace.js'
 import { authorNames, recordDate } from '../data/signatures.js'
+import { keepAdded } from './note-text.js'
 import { latestPlan } from './plan-replacement.js'
 
 type Author = EngineId | 'assistant'
@@ -82,8 +83,11 @@ export function createRecordStore(db: Database.Database, deps: CoreDeps, notify:
 
   const api = {
     getWorkspaceRecord: (id: string) => getWorkspaceRecord(db, id),
-    setWorkspaceRecord(id: string, text: string) {
-      const row = saveWorkspaceRecord(db, id, text, deps.now())
+    setWorkspaceRecord(id: string, text: string, base?: string) {
+      const row = db.transaction(() => {
+        const merged = keepAdded(text, base, getWorkspaceRecord(db, id).text)
+        return saveWorkspaceRecord(db, id, merged, deps.now())
+      }).immediate()
       notify({ entity: 'workspace_record', id })
       return row
     }

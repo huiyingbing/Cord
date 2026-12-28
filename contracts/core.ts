@@ -113,12 +113,12 @@ export interface CoreApi {
   createBackup(): Promise<BackupInfo>
 
   getWorkspaceRecord(workspaceId: string): WorkspaceRecord
-  setWorkspaceRecord(workspaceId: string, text: string): WorkspaceRecord
+  setWorkspaceRecord(workspaceId: string, text: string, base?: string): WorkspaceRecord
 
   getCustomInstructions(): string
   setCustomInstructions(text: string): void
   getMemory(): UserMemory
-  setMemory(text: string): UserMemory
+  setMemory(text: string, base?: string): UserMemory
 }
 
 export type CreateCore = (deps: CoreDeps) => CoreApi

@@ -91,7 +91,7 @@ export const ipcMethods = {
   'instructions.get': { input: z.undefined(), output: z.string() },
   'instructions.set': { input: z.object({ text: z.string().max(INSTRUCTIONS_MAX) }), output: z.undefined() },
   'memory.get': { input: z.undefined(), output: z.string() },
-  'memory.set': { input: z.object({ text: z.string() }), output: z.undefined() },
+  'memory.set': { input: z.object({ text: z.string(), base: z.string() }), output: z.string() },
 
   'workspace.list': { input: z.undefined(), output: z.array(WorkspaceView) },
   'plan.saveDraft': { input: z.object({ planId: Id, draft: PlanConfig }), output: Plan },
@@ -116,7 +116,7 @@ export const ipcMethods = {
   'progress.write': { input: z.object({ workItemId: Id, text: z.string().min(1) }), output: Progress },
   'workItem.setStatus': { input: z.object({ workItemId: Id, status: WorkItemStatus, entry: StatusEntry }), output: WorkItem },
   'record.get': { input: z.object({ workspaceId: Id }), output: WorkspaceRecord },
-  'record.set': { input: z.object({ workspaceId: Id, text: z.string() }), output: WorkspaceRecord },
+  'record.set': { input: z.object({ workspaceId: Id, text: z.string(), base: z.string() }), output: WorkspaceRecord },
 
   'workItem.activity': { input: z.undefined(), output: z.array(ItemActivity) },
   'workItem.enter': { input: z.object({ workItemId: Id }), output: Conversation },

@@ -38,26 +38,41 @@ function insertProgress(db: Database.Database, entry: Progress) {
   if (!result.changes) throw new Error('CORE_WORK_ITEM_NOT_FOUND')
 }
 
+type ProgressSource = { run: Run; workItemId: string }
+export type SummaryJob = ProgressSource & { progressSeq: number }
+
+export function summaryOutdated(db: Database.Database, { workItemId, progressSeq }: SummaryJob) {
+  return !!db.prepare(`
+    SELECT 1 FROM progress WHERE workItemId = ? AND seq > ? AND author <> 'assistant' LIMIT 1
+  `).get(workItemId, progressSeq)
+}
+
 export function createProgressWriter(
   db: Database.Database, deps: CoreDeps, notify: (change: CoreChange) => void, overview: OverviewUpdates
 ) {
-  const save = db.transaction((run: Run, workItemId: string, text: string, author: Progress['author']) => {
+  const save = db.transaction((source: ProgressSource | SummaryJob, text: string) => {
+    const { run, workItemId } = source
+    const summary = 'progressSeq' in source
+    if (summary && summaryOutdated(db, source)) return null
     const now = deps.now()
     insertProgress(db, {
-      id: deps.newId(), workItemId, text, author, sourceMessageId: run.userMessageIds.at(-1) ?? null, createdAt: now
+      id: deps.newId(), workItemId, text, author: summary ? 'assistant' : run.engine,
+      sourceMessageId: run.userMessageIds.at(-1) ?? null, createdAt: now
     })
     const note = insertNote(db, deps, run.conversationId, deps.t('session.progressUpdated', { text }), now)
     const workspaceId = overview.invalidateItem(workItemId)
     const usage = insertUsage(db, deps, now, {
-      event: 'progress_updated', by: author === 'assistant' ? 'assistant' : 'agent'
+      event: 'progress_updated', by: summary ? 'assistant' : 'agent'
     }, workspaceId, workItemId)
     return { note, workspaceId, usage }
   })
 
-  return (run: Run, workItemId: string, text: string, author: 'assistant' | Run['engine']) => {
-    const { note, workspaceId, usage } = save.immediate(run, workItemId, text, author)
+  return (source: ProgressSource | SummaryJob, text: string) => {
+    const saved = save.immediate(source, text)
+    if (!saved) return
+    const { note, workspaceId, usage } = saved
     notify(overview.enqueue(workspaceId))
-    notify({ entity: 'work_item', id: workItemId })
+    notify({ entity: 'work_item', id: source.workItemId })
     notify(note)
     notify(usage)
   }

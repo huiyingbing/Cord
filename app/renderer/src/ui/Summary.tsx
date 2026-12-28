@@ -11,7 +11,6 @@ import { actorName, STATUS_TONE, STATUSES } from '../lib/labels.js'
 import { share } from '../lib/live.js'
 import { feedRows, recordRows, type RecordView } from '../lib/order.js'
 import { openItem, useChanges, useStore, useT } from '../lib/store.js'
-import { keepAdded } from '../lib/text.js'
 import { AgentLogo } from './AgentLogo.js'
 import { OnceButton } from './OnceButton.js'
 import { UserFace } from './UserFace.js'
@@ -141,6 +140,7 @@ function FeedRow({ item, latest, onError }: { item: WorkItem; latest: Progress |
   const t = useT()
   const [editing, setEditing] = useState(false)
   const [text, setText] = useState('')
+  const opened = useRef('')
   const saving = useRef(false)
   const tone = STATUS_TONE[item.status]
 
@@ -148,7 +148,7 @@ function FeedRow({ item, latest, onError }: { item: WorkItem; latest: Progress |
     e.preventDefault()
     const value = text.trim()
     if (!value || saving.current) return
-    if (value === (latest?.text ?? '')) return setEditing(false)
+    if (value === opened.current.trim()) return setEditing(false)
     onError('')
     saving.current = true
     void call('progress.write', { workItemId: item.id, text: value })
@@ -199,7 +199,8 @@ function FeedRow({ item, latest, onError }: { item: WorkItem; latest: Progress |
             className="link h-plain"
             aria-label={t('feed.editLabel', { title: item.title })}
             onClick={() => {
-              setText(latest?.text ?? '')
+              opened.current = latest?.text ?? ''
+              setText(opened.current)
               setEditing(true)
             }}
           >
@@ -280,9 +281,8 @@ function RecordTab({ workspaceId, record }: { workspaceId: string; record: Works
   async function save() {
     setError('')
     try {
-      const now = (await call('record.get', { workspaceId })).text
-      const saved = await call('record.set', { workspaceId, text: keepAdded(note.text, note.saved, now) })
-      edit({ text: saved.text, saved: saved.text })
+      const { text } = await call('record.set', { workspaceId, text: note.text, base: note.saved })
+      edit({ text, saved: text })
     } catch (e) {
       setError(explain(t, e))
     }
