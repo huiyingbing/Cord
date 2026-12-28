@@ -6,6 +6,9 @@
   <b>Plan with your assistant. Deliver with your experts.</b><br>
   You set the goal. An assistant that remembers you helps plan the project, and you work through it with Codex and Claude Code, each doing what it does best.
 </p>
+<p align="center">
+  <a href="https://github.com/huiyingbing/Cord/actions/workflows/test.yml"><img src="https://github.com/huiyingbing/Cord/actions/workflows/test.yml/badge.svg" alt="Tests"></a>
+</p>
 
 ![Planning a wedding in Cord: Assistant asks a few questions and sets up three work items, Codex compares hotel quotes, Claude Code writes the invitation and decor plan for the chosen hotel, and shared notes show who decided what](.github/assets/demo.gif)
 
