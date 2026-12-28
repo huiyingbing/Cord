@@ -15,33 +15,36 @@ Cord keeps it in one. Assistant turns your goal into work items and suggests an 
 
 ## From goal to done
 
-### 1. Tell Assistant what you want to get done
+Click a picture to see it full size.
 
-Describe the goal in your own words. Assistant asks about anything that’s missing, breaks the work down, and suggests an agent for each part. You can change the plan before you create the project.
-
-It also remembers you. Below, it keeps lilies out of the decor because it already knows that Sam is allergic. Its memory is a note you can read and edit, and both agents use it too.
-
-![Assistant asks when the plans are due and what the budget is, then drafts three work items and keeps lilies out because of Sam’s allergy](.github/assets/assistant.png)
-
-### 2. See the whole project
-
-The plan becomes a project you can manage visually, as you would in Jira. Set the dates, switch between a summary, board, timeline, calendar and list, and see what’s due and how far along each part is.
-
-![The wedding on a timeline, with a bar for each work item colored by status](.github/assets/timeline.png)
-
-### 3. Pick the right agent for each job
-
-Choose Codex or Claude Code for Assistant and for every work item, based on what each does well. Each work item has its own chat, and when one builds on another, the context comes along. Below, Codex has already helped choose the hotel, and Claude Code writes the invitation for it. It leaves lilies out of the decor, too.
-
-Switch whenever you like, and the conversation carries over.
-
-![A board showing which agent handles each work item, next to a chat where Claude Code has written the invitation and decor plan for the hotel chosen with Codex](.github/assets/handoff.png)
-
-### 4. Pick up where you left off
-
-Come back a week later and you don’t have to search two apps. You can see where each work item stands, what was decided, and which agent wrote it down. Assistant also suggests what to do next.
-
-![Progress for every work item, above shared notes signed by Codex and Claude Code](.github/assets/notes.png)
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <b>1. Tell Assistant your goal</b><br>
+      <a href=".github/assets/assistant.png"><img src=".github/assets/assistant.png" alt="Assistant drafts three work items for the wedding and keeps lilies out because of Sam’s allergy"></a><br>
+      Assistant asks about anything that’s missing, then suggests work items and an agent for each. It remembers you, too: Sam is allergic, so no lilies.
+    </td>
+    <td width="50%" valign="top">
+      <b>2. See the whole project</b><br>
+      <a href=".github/assets/timeline.png"><img src=".github/assets/timeline.png" alt="The wedding on a timeline, with a bar for each work item colored by status"></a><br>
+      Manage the plan visually, as you would in Jira. Switch views to see what’s in progress, what’s done and what’s due next.
+    </td>
+  </tr>
+</table>
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <b>3. Pick the right agent for each job</b><br>
+      <a href=".github/assets/handoff.png"><img src=".github/assets/handoff.png" alt="A board showing which agent handles each work item, next to a chat where Claude Code has written the invitation and decor plan for the hotel chosen with Codex"></a><br>
+      Choose Codex or Claude Code by what each does well. Context comes along, so Claude Code already knows the hotel you chose with Codex.
+    </td>
+    <td width="50%" valign="top">
+      <b>4. Pick up where you left off</b><br>
+      <a href=".github/assets/notes.png"><img src=".github/assets/notes.png" alt="Progress for every work item, above shared notes signed by Codex and Claude Code"></a><br>
+      See where everything stands, what was decided and which agent wrote it down. Assistant also suggests what to do next.
+    </td>
+  </tr>
+</table>
 
 ## Your agents, your setup
 
