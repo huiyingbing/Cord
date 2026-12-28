@@ -531,7 +531,7 @@
   "set.data.desc": "Where your data is stored, and how to export it.",
   "set.data.words": "data privacy export usage log local",
   "set.local": "Data stays on this Mac",
-  "set.local.note": "Projects, chats and outputs are stored only on this Mac, and Cord uploads nothing by default. Chat content is sent to the agents you use in Cord.",
+  "set.local.note": "Projects, chats and outputs are stored only on this Mac, and Cord uploads nothing by default. Your chats are sent to the providers of the agents you use (such as Codex and Claude Code).",
   "set.about": "About",
   "set.about.desc": "Version and shortcuts.",
   "set.about.words": "version update shortcuts keyboard",
