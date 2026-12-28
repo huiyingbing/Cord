@@ -89,6 +89,8 @@ The interface is sandboxed with no Node access, and every call it makes is valid
 
 Cord is an early version built for personal use. Data formats may change between releases, and the automated tests aren’t in this repository yet.
 
+Found a bug or have an idea? See [Contributing](CONTRIBUTING.md).
+
 ## License
 
 Cord is licensed under the [Apache License 2.0](LICENSE). The license doesn’t cover the Codex and Claude logos.
