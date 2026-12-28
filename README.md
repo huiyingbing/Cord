@@ -3,45 +3,45 @@
 </p>
 <h1 align="center">Cord</h1>
 <p align="center">
-  Plan a project with an assistant that remembers you.<br>
-  Get it done with Codex and Claude Code in one place.
+  <b>Plan with your assistant. Deliver with your experts.</b><br>
+  You set the goal. An assistant that remembers you helps plan the project, and you work through it with Codex and Claude Code, each doing what it does best.
 </p>
 
-![A project in Cord: work items on the left, progress in the middle, and a chat with Codex on the right](.github/assets/overview.png)
+![Planning a wedding in Cord: Assistant asks a few questions and sets up three work items, Codex compares hotel quotes, Claude Code writes the invitation and decor plan for the chosen hotel, and shared notes show who decided what](.github/assets/demo.gif)
 
-If you use both Codex and Claude Code, a single project often ends up in two places. Each agent did part of the work, and it takes time to figure out what’s finished, what was decided and where the files are.
+Codex and Claude Code are good at different things, and each has its own usage limits, so it makes sense to use both. But then one project ends up in two places, and it takes time to figure out what’s finished, what was decided and where the files are.
 
-Cord keeps it all together. Assistant turns your goal into work items, you choose the agent for each one, and everything they do ends up in the same plan, notes and history.
+Cord keeps it in one. Assistant turns your goal into work items and suggests an agent for each, based on what it does well and how much usage you have left. If one runs out, switch to the other and pick up where you left off.
 
 ## From goal to done
 
 ### 1. Tell Assistant what you want to get done
 
-Describe the goal in your own words. Assistant asks about anything that’s missing, breaks the work down, and suggests an agent and a due date for each part.
+Describe the goal in your own words. Assistant asks about anything that’s missing, breaks the work down, and suggests an agent for each part. You can change the plan before you create the project.
 
-It also remembers you. Below, it already knows that Dana prefers one-page proposals. Its memory is a note you can read and edit, and both agents use it too.
+It also remembers you. Below, it keeps lilies out of the decor because it already knows that Sam is allergic. Its memory is a note you can read and edit, and both agents use it too.
 
-![Assistant recalls a preference, asks two questions, and suggests a plan with six work items split between Codex and Claude Code](.github/assets/assistant.png)
+![Assistant asks when the plans are due and what the budget is, then drafts three work items and keeps lilies out because of Sam’s allergy](.github/assets/assistant.png)
 
 ### 2. See the whole project
 
-The plan becomes a project you can manage visually, as you would in Jira. Switch between a summary, board, timeline, calendar and list, and see what’s due and what depends on what.
+The plan becomes a project you can manage visually, as you would in Jira. Set the dates, switch between a summary, board, timeline, calendar and list, and see what’s due and how far along each part is.
 
-![The project on a timeline, with a bar for each work item and its dependencies](.github/assets/timeline.png)
+![The wedding on a timeline, with a bar for each work item colored by status](.github/assets/timeline.png)
 
-### 3. Put both agents on the same project
+### 3. Pick the right agent for each job
 
-Each work item has its own chat with Codex or Claude Code. When one builds on another, the context comes along. Below, Codex has compared the venues, and Claude Code starts the proposal with those results and files.
+Choose Codex or Claude Code for Assistant and for every work item, based on what each does well. Each work item has its own chat, and when one builds on another, the context comes along. Below, Codex has already helped choose the hotel, and Claude Code writes the invitation for it. It leaves lilies out of the decor, too.
 
-You can also hand a work item to the other agent partway through, and it picks up the conversation.
+Switch whenever you like, and the conversation carries over.
 
-![A board showing which agent handles each work item, next to a chat where Assistant briefs Claude Code on what Codex found](.github/assets/handoff.png)
+![A board showing which agent handles each work item, next to a chat where Claude Code has written the invitation and decor plan for the hotel chosen with Codex](.github/assets/handoff.png)
 
 ### 4. Pick up where you left off
 
 Come back a week later and you don’t have to search two apps. You can see where each work item stands, what was decided, and which agent wrote it down. Assistant also suggests what to do next.
 
-![Progress for every work item, above shared notes signed by Assistant, Codex and Claude Code](.github/assets/notes.png)
+![Progress for every work item, above shared notes signed by Codex and Claude Code](.github/assets/notes.png)
 
 ## Your agents, your setup
 
