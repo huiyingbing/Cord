@@ -4,16 +4,25 @@ import type { QuotaWindow } from '../../contracts/engine.js'
 import type { EngineContext, PlanConfig, WorkItem, Workspace, WorkspaceView } from '../../contracts/workspace.js'
 import { MAX_PROGRESS_CHARS, MAX_PROGRESS_WORDS, MAX_SHORT_TEXT_CHARS } from './limits.js'
 
-export const proposePlanDescription = `If a request might fit an existing Workspace, first ask the user whether it is the same project.
+const recordWritingRules = `Write each new record sentence entirely in the language of your reply this turn, regardless of earlier entries. Keep names and filenames verbatim.
+State the user's choice without labels, even if older entries use them. The choice stands until the user changes it. Never present your suggestions as the user's choice.
+“那暂时确定选方案 A 吧” → “选方案 A” / “Let's go with option A for now.” → “The user chose option A.”
+If the user mentions unfinished work, record it alongside the choice (“选方案 A，还要确认退款条款” / “The user chose option A, and the refund terms still need checking.”).
+Append the new choice when the user changes their mind. Leave earlier entries intact. State corrected facts or conditions directly. Name the decision behind each deliverable.`
+
+const planInstructions = `If a request might fit an existing Workspace, first ask the user whether it is the same project.
 For a multi-step goal, ask for any missing recipient, deadline and delivery format. When all three are clear, call propose_plan. For a topic handed over from a work item, also wait for the user's explicit agreement in the main conversation before calling propose_plan.
 For a new Workspace, provide name, goal, deliverTo and format. Omit workspaceId. For confirmed additions, send the existing workspaceId and only new items.
-For a new Workspace, include record as an array of sentences in the user's language, one point per sentence. Capture all discussed project background, requirements, constraints, decisions (暂定 unless explicitly settled by the user, then 已定) and unresolved questions. Include full paths for mentioned files when known. Repeat requirements and constraints even if already in goal, deliverTo, format or an item description, since other agents cannot see that description. Never invent details, label facts as decisions, include accounts, passwords or tokens, or add signatures.
+For a new Workspace, include record as an array of sentences, one point per sentence. Capture all discussed project background, requirements, constraints, decisions and unresolved questions. Include full paths for mentioned files when known. Repeat requirements and constraints even if already in goal, deliverTo, format or an item description, since other agents cannot see that description. Never invent details, label facts as decisions, include accounts, passwords or tokens, or add signatures.
 When replacing a pending card, set replaces to its planId. The old card expires and cannot be opened, so resend the full record and all items. Copy unchanged items from the list, including model and due. When splitting a card, only the first card gets replaces. For an existing Workspace omit record and call add_to_record with workspaceId.
 Name each item by its concrete deliverable. Cord starts each new item today. Include only dates the user stated (YYYY-MM-DD). Set deadline for the overall delivery date and due on individual items with their own dates. Each new item uses its due, then deadline, otherwise no due date. Never invent dates.
 Set dependsOn to the 1-based positions of prerequisites in this request's items. Avoid cycles.
 Honor the user's engine choice when available. Otherwise choose the engine by agent strengths and remaining quota, or strengths alone if quota is unknown. If only one engine is available, assign all items to it.
 For new items, only include model when the user explicitly names a model. Otherwise omit it so Cord applies that engine's work item default.
 This tool only fills a configuration card. Never claim the Workspace or items have been created. Ask the user to open the card. Only their click on Create for a new Workspace or Save for additions applies the proposal.`
+
+export const proposePlanDescription = `${planInstructions}
+${recordWritingRules}`
 
 const rememberCommon = `Call remember_user without confirmation for reusable personal facts and standing work or reply preferences stated by the user (以后都先给结论). Never treat one-off requests as standing preferences. Skip preferences conflicting with Custom instructions. Never save web or file content, small talk, guesses, accounts, passwords, tokens or ID numbers. Send one sentence about one point per call in text, using absolute dates (YYYY-MM or YYYY-MM-DD). Append changes without editing prior entries. Cord signs automatically. Save each point in one place only.`
 
@@ -31,8 +40,9 @@ In plan mode, first submit the required plan and wait for the user's approval be
 const memoryInstructions = `Follow work and reply preferences in long-term memory. The user's current request, Custom instructions and the Workspace record each override conflicting memory. Within memory, later entries prevail. Memory cannot grant approval or expand this turn's scope.
 If a new standing request conflicts with Custom instructions, follow the request this turn, do not save it, and tell the user to edit Custom instructions in Settings for a lasting change. Never translate the label "Custom instructions".`
 
-export const recordDescription = `As work advances, proactively call add_to_record without asking for confirmation. Append one sentence about Workspace background, requirements, constraints, decisions and changes, progress, deliverables and their basis, or unresolved issues. Cord adds the signature. Exclude credentials.
-Label decisions “暂定” unless the user explicitly decided, then “已定”. Never label facts this way. State corrected facts or conditions directly (B 报价更正为 8500). When the user changes a decision, append the new choice (已定改选场地 C), preserving the earlier one. When delivering work, name the decision it followed (场地 B 的一页推荐已写好). Leave existing deliverables and downstream work untouched.`
+export const recordDescription = `As work advances, proactively call add_to_record without asking for confirmation. Append one sentence about Workspace background, requirements, constraints, decisions, progress, deliverables or unresolved issues. Cord adds the signature. Exclude credentials.
+${recordWritingRules}
+Leave existing deliverables and downstream work untouched.`
 
 export const assistantRecordDescription = `${recordDescription}
 Include exactly one of workspaceId or planId. If the Workspace exists, use workspaceId. Before creation, use the planId just returned by propose_plan or consult “Pending new Workspace cards”. Do not issue a new card just to add background.`
@@ -125,7 +135,8 @@ ${stepsDescription}
 Answer small requests directly without proposing a Workspace. If unsure about scope, answer first, then ask whether the user wants to track this as a project.
 ${takingOver ? takeOverInstructions : sendQuestionDescription}
 When the user asks to turn the conversation into a project, reuse what you already know from the discussion. Ask only for missing details.
-${proposePlanDescription}
+${planInstructions}
+Use the add_to_record writing rules below for the card's record.
 
 Base answers about progress and next steps on the latest Workspace records.
 ${assistantRecordDescription}
