@@ -681,7 +681,11 @@ button:disabled { cursor: default; }
 .set-card .bottom { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .set-card .state { flex: 1; font-size: 12px; color: var(--gray); }
 .set-card .count { font-size: 12px; color: var(--gray); }
-.btn-save { min-height: 36px; padding: 0 16px; border: 0; border-radius: 9px; background: var(--ink); color: var(--paper); font-weight: 600; }
+.btn-save { position: relative; min-height: 36px; padding: 0 16px; border: 0; border-radius: 9px; background: var(--ink); color: var(--paper); font-weight: 600; }
+.btn-save:has(.tick) span { opacity: 0; }
+.btn-save .tick { position: absolute; inset: 0; margin: auto; }
+.btn-save .tick path { stroke-dasharray: 23; animation: tick 0.25s ease-out both; }
+@keyframes tick { from { stroke-dashoffset: 23; } to { stroke-dashoffset: 0; } }
 .set-notes { background: var(--paper); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; font-size: 14px; line-height: 23px; color: var(--gray); }
 
 .set-card .with-logo { display: flex; align-items: center; gap: 10px; }

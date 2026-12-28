@@ -22,6 +22,7 @@ import { AgentLogo } from './AgentLogo.js'
 import { optionLabel } from './Composer.js'
 import { DataPage } from './DataPage.js'
 import { FolderIcon, SearchIcon } from './icons.js'
+import { SaveButton, useSave } from './SaveButton.js'
 import { UserFace } from './UserFace.js'
 
 const GROUPS: { label: TextKey; tabs: SettingsTab[] }[] = [
@@ -323,6 +324,7 @@ function NoteEditor({ kind }: { kind: 'instr' | 'memory' }) {
   const latest = useRef(note)
   latest.current = note
   const [error, setError] = useState<string | null>(null)
+  const { step, run, touch } = useSave()
 
   useEffect(() => {
     let live = true
@@ -345,31 +347,38 @@ function NoteEditor({ kind }: { kind: 'instr' | 'memory' }) {
     else drafts[kind] = next
   }
 
-  async function save() {
+  function save() {
     setError(null)
-    try {
+    void run(async () => {
       let next = text
       if (kind === 'memory') next = await call('memory.set', { text, base: saved })
       else await call('instructions.set', { text })
       edit({ text: next, saved: next })
-    } catch (e) {
-      setError(explain(t, e))
-    }
+    }, (e) => setError(explain(t, e)))
   }
 
   return (
     <>
       <div className="set-card note">
         <label htmlFor={`note-${kind}`}>{t(spec.label)}</label>
-        <textarea id={`note-${kind}`} rows={8} value={text} maxLength={kind === 'instr' ? INSTRUCTIONS_MAX : undefined} placeholder={t(spec.placeholder)} onChange={(e) => edit({ text: e.target.value, saved })} />
+        <textarea
+          id={`note-${kind}`}
+          rows={8}
+          value={text}
+          readOnly={step === 'saving'}
+          maxLength={kind === 'instr' ? INSTRUCTIONS_MAX : undefined}
+          placeholder={t(spec.placeholder)}
+          onChange={(e) => {
+            touch()
+            edit({ text: e.target.value, saved })
+          }}
+        />
         <div className="bottom">
           <span className="state" role="status">
             {dirty ? t('set.unsaved') : saved ? t('set.saved') : t(spec.empty)}
           </span>
           {kind === 'instr' && <span className="count">{t('set.instr.count', { n: text.length, max: INSTRUCTIONS_MAX })}</span>}
-          <button className="btn-save h-primary" onClick={() => void save()}>
-            {t('common.save')}
-          </button>
+          <SaveButton step={step} onSave={save} />
         </div>
         {error && <div className="inline-error">{error}</div>}
       </div>

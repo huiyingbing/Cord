@@ -13,6 +13,7 @@ import { feedRows, recordRows, type RecordView } from '../lib/order.js'
 import { openItem, useChanges, useStore, useT } from '../lib/store.js'
 import { AgentLogo } from './AgentLogo.js'
 import { OnceButton } from './OnceButton.js'
+import { SaveButton, useSave } from './SaveButton.js'
 import { UserFace } from './UserFace.js'
 
 type Records = IpcOutput<'workspace.records'> & { reminder: OverviewReminder }
@@ -266,6 +267,7 @@ function RecordTab({ workspaceId, record }: { workspaceId: string; record: Works
   const t = useT()
   const [note, setNote] = useState(() => recordDrafts.get(workspaceId) ?? { text: record.text, saved: record.text })
   const [error, setError] = useState('')
+  const { step, run, touch } = useSave()
 
   useEffect(() => {
     setNote((cur) => (cur.text === cur.saved ? { text: record.text, saved: record.text } : cur))
@@ -278,14 +280,12 @@ function RecordTab({ workspaceId, record }: { workspaceId: string; record: Works
     else recordDrafts.set(workspaceId, next)
   }
 
-  async function save() {
+  function save() {
     setError('')
-    try {
+    void run(async () => {
       const { text } = await call('record.set', { workspaceId, text: note.text, base: note.saved })
       edit({ text, saved: text })
-    } catch (e) {
-      setError(explain(t, e))
-    }
+    }, (e) => setError(explain(t, e)))
   }
 
   return (
@@ -294,14 +294,22 @@ function RecordTab({ workspaceId, record }: { workspaceId: string; record: Works
       <label htmlFor="ws-rec" className="sr">
         {t('records.record')}
       </label>
-      <textarea id="ws-rec" rows={8} value={note.text} placeholder={t('record.placeholder')} onChange={(e) => edit({ text: e.target.value, saved: note.saved })} />
+      <textarea
+        id="ws-rec"
+        rows={8}
+        value={note.text}
+        readOnly={step === 'saving'}
+        placeholder={t('record.placeholder')}
+        onChange={(e) => {
+          touch()
+          edit({ text: e.target.value, saved: note.saved })
+        }}
+      />
       <div className="bottom">
         <span className="state" role="status">
           {dirty ? t('set.unsaved') : note.saved ? t('set.saved') : ''}
         </span>
-        <button className="btn-save h-primary" onClick={() => void save()}>
-          {t('common.save')}
-        </button>
+        <SaveButton step={step} onSave={save} />
       </div>
       {error && <p className="err">{error}</p>}
     </div>

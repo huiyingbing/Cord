@@ -64,6 +64,11 @@ export const CheckIcon = ({ label }: { label: string }) => (
     <path d="M20 6 9 17l-5-5" />
   </svg>
 )
+export const TickIcon = () => (
+  <svg className="tick" aria-hidden="true" width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round">
+    <path d="M4 12l5 5L20 6" />
+  </svg>
+)
 export const CircleIcon = ({ label }: { label: string }) => (
   <svg role="img" aria-label={label} width={12} height={12} viewBox="0 0 24 24" fill="none" stroke="var(--gray)" strokeWidth={2}>
     <circle cx="12" cy="12" r="9" />
