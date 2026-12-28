@@ -7,9 +7,9 @@ import { insertUsage } from '../data/usage.js'
 import { assistantHandoff, messagePrompt, firstHandoff, firstPrompt, introduce, queueAssistantHandoff, switchHandoff } from '../handoff/materials.js'
 import { artifactPath } from '../mcp/artifact.js'
 import { getWorkspaceRecord } from './workspace-record.js'
-import { assistantId, ensureItemSession, getConversation, saveItemMode } from './conversations.js'
+import { assistantId, ensureItemSession, getConversation, saveConversationMode } from './conversations.js'
 import { insertAssistantMessage } from './entries.js'
-import { getDefaultFolder, getWorkModelContext } from './settings.js'
+import { currentApprovalMode, getDefaultFolder } from './settings.js'
 import { getCustomInstructions, getMemory } from './user.js'
 import { prepareLatestProgress, summaryOutdated, type SummaryJob } from './work-results.js'
 import { getWorkspace, getWorkItemFolder, readWorkspaces, workspaceOf } from './workspace-data.js'
@@ -18,12 +18,13 @@ const fileRefs = FileRef.array()
 
 type UserMessage = Extract<Message, { author: 'user' }>
 type Input = Pick<UserMessage, 'id' | 'text'> & { files: string; refs: string }
+type ModelConfig = Pick<ConversationConfig, 'engine' | 'model' | 'effort'>
 
 export interface Dispatch {
   run: Run
   workItemId: string | null
   approvalChanged: boolean
-  config: ConversationConfig
+  effort: ModelConfig['effort']
   sessionId: string | null
   handoff: string | null
   prompt: string
@@ -66,29 +67,29 @@ export function createRunStore(db: Database.Database, deps: CoreDeps) {
   function createRun(
     conversation: Conversation, queued: Input[],
     { attempt = 1, previous = [], retryOf, config = conversation.config, handoff = null }: {
-      attempt?: number; previous?: Input[]; retryOf?: string; config?: ConversationConfig; handoff?: string | null
+      attempt?: number; previous?: Input[]; retryOf?: string; config?: ModelConfig; handoff?: string | null
     } = {}
   ): Dispatch {
     const { id: conversationId, workItemId } = conversation
+    const { engine, model, effort } = config
     const newTopic = workItemId === null && attempt === 1 && handoff !== null
     let sourceIds: string[] = []
-    let approvalChanged = false
     let session = db.prepare<[string, string], { sessionId: string }>(
       'SELECT sessionId FROM engine_session WHERE conversationId = ? AND engine = ?'
-    ).get(conversationId, config.engine)
+    ).get(conversationId, engine)
     if (attempt === 1) {
       const last = lastRun.get(conversationId)
-      const switched = last && last.engine !== config.engine
-      const restart = config.engine === 'claude_code' && lastClaude.get(conversationId)?.errorKind === 'context_too_long'
+      const switched = last && last.engine !== engine
+      const restart = engine === 'claude_code' && lastClaude.get(conversationId)?.errorKind === 'context_too_long'
       if (restart || (workItemId !== null && switched)) {
-        db.prepare('DELETE FROM engine_session WHERE conversationId = ? AND engine = ?').run(conversationId, config.engine)
+        db.prepare('DELETE FROM engine_session WHERE conversationId = ? AND engine = ?').run(conversationId, engine)
         session = undefined
       }
       const missed = last && last.status !== 'completed'
         && (!last.hasSession || last.errorKind === 'not_installed' || last.errorKind === 'not_logged_in' || last.errorKind === 'session_in_use')
       if (workItemId === null) {
         if (switched || missed || restart) {
-          const context = assistantHandoff(db, conversationId, config.engine, handoff, restart)
+          const context = assistantHandoff(db, conversationId, engine, handoff, restart)
           handoff = context.handoff
           sourceIds = context.sourceIds
         }
@@ -98,23 +99,15 @@ export function createRunStore(db: Database.Database, deps: CoreDeps) {
         handoff ??= switchHandoff(db, workItemId, conversationId)
       }
     }
-    if (workItemId !== null) {
-      const context = deps.engineContext().find(entry => entry.engine === config.engine)
-      if (context?.approvalModes.length && !context.approvalModes.some(mode => mode.id === config.approvalMode)) {
-        const mode = getWorkModelContext(db, [context]).defaults[config.engine].approvalMode ?? 'default'
-        if (config.engine === conversation.config.engine && config.approvalMode === conversation.config.approvalMode) {
-          saveItemMode(db, workItemId, mode)
-          approvalChanged = true
-        }
-        config = { ...config, approvalMode: mode }
-      }
-    }
+    const sameEngine = engine === conversation.config.engine
+    const approvalMode = currentApprovalMode(db, deps, engine, sameEngine ? conversation.config.approvalMode : undefined)
+    const approvalChanged = sameEngine && approvalMode !== conversation.config.approvalMode
+    if (approvalChanged) saveConversationMode(db, conversation, approvalMode)
     if (queued.length) {
       db.prepare("UPDATE message SET delivery = 'sent' WHERE conversationId = ? AND delivery = 'queued'")
         .run(conversationId)
     }
     const inputs = [...previous, ...queued]
-    const { engine, model, effort, approvalMode } = config
     const run: Run = {
       id: deps.newId(), conversationId, engine, model, approvalMode, attempt, status: 'running', errorKind: null,
       userMessageIds: inputs.map(m => m.id), replyMessageId: deps.newId(), startedAt: deps.now(), endedAt: null
@@ -136,7 +129,7 @@ export function createRunStore(db: Database.Database, deps: CoreDeps) {
     `).run(run.replyMessageId, conversationId, run.startedAt, run.id)
 
     return {
-      run, workItemId, approvalChanged, config, sessionId: session?.sessionId ?? null,
+      run, workItemId, approvalChanged, effort, sessionId: session?.sessionId ?? null,
       handoff, prompt: workItemId !== null && !inputs.length ? firstPrompt : inputs.map(input => messagePrompt(input)).join('\n\n'),
       sentIds: queued.map(m => m.id)
     }
@@ -158,7 +151,8 @@ export function createRunStore(db: Database.Database, deps: CoreDeps) {
     }, workspaceId, workItemId))
     if (active.get(id)) throw new Error('CORE_CONVERSATION_BUSY')
     const dispatch = createRun(conversation, [], { handoff: intro.handoff })
-    return { conversation: { ...conversation, config: { ...dispatch.config } }, changes, dispatch }
+    conversation.config.approvalMode = dispatch.run.approvalMode
+    return { conversation, changes, dispatch }
   })
 
   function resolveRefs(workItemId: string | null, text: string, refs: FileRef[]) {
@@ -213,9 +207,9 @@ export function createRunStore(db: Database.Database, deps: CoreDeps) {
   })
 
   const retry = db.transaction((runId: string) => {
-    type Previous = ConversationConfig & Pick<Run, 'conversationId' | 'attempt' | 'status'> & Pick<Dispatch, 'handoff'>
+    type Previous = ModelConfig & Pick<Run, 'conversationId' | 'attempt' | 'status'> & Pick<Dispatch, 'handoff'>
     const previous = db.prepare<[string], Previous>(`
-      SELECT conversationId, attempt, status, engine, model, effort, approvalMode, handoff FROM run WHERE id = ?
+      SELECT conversationId, attempt, status, engine, model, effort, handoff FROM run WHERE id = ?
     `).get(runId)
     if (!previous || (previous.status !== 'failed' && previous.status !== 'interrupted')) {
       throw new Error('CORE_RUN_NOT_RETRYABLE')
@@ -254,7 +248,7 @@ export function createRunStore(db: Database.Database, deps: CoreDeps) {
   }
 
   const finish = db.transaction((dispatch: Dispatch, outcome: Outcome, autoRetry: boolean, skipSummary = false) => {
-    const { run, config, workItemId } = dispatch
+    const { run, workItemId, effort } = dispatch
     const { conversationId, id } = run
     const errorKind = outcome.status === 'failed' ? outcome.errorKind : null
     const endedAt = deps.now()
@@ -268,7 +262,8 @@ export function createRunStore(db: Database.Database, deps: CoreDeps) {
     let next: Dispatch | null = null
     if (autoRetry) {
       next = createRun(getConversation(db, conversationId), [], {
-        attempt: run.attempt + 1, retryOf: id, previous: readInputs.all(id), config, handoff: dispatch.handoff
+        attempt: run.attempt + 1, retryOf: id, previous: readInputs.all(id), handoff: dispatch.handoff,
+        config: { engine: run.engine, model: run.model, effort }
       })
     } else if (outcome.status === 'completed') {
       next = dispatchQueued(conversationId)

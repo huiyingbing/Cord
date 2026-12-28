@@ -6,7 +6,7 @@ import { ItemActivity, type WorkItem } from '../../contracts/workspace.js'
 import type { OverviewUpdates } from '../reminders/overview.js'
 import { readFileChange } from './file-changes.js'
 import { listArtifacts, listSentQuestions } from './work-results.js'
-import { getWorkModelContext } from './settings.js'
+import { currentApprovalMode, writeWorkDefault, type ApprovalUpdates } from './settings.js'
 import { listPlans } from './workspace-data.js'
 
 type ConversationApi = Pick<CoreApi, 'getAssistantConversation' | 'openAssistantConversation' | 'openWorkItemConversation'
@@ -32,9 +32,12 @@ export function assistantId(db: Database.Database) {
   return db.prepare("SELECT id FROM conversation WHERE kind = 'assistant'").pluck().get() as string | undefined
 }
 
-export function saveItemMode(db: Database.Database, workItemId: string, approvalMode: string) {
-  db.prepare('UPDATE work_item SET approvalMode = ? WHERE id = ?')
-    .run(approvalMode, workItemId)
+export function saveConversationMode(db: Database.Database, conversation: Conversation, mode: string) {
+  if (conversation.workItemId === null) {
+    db.prepare("UPDATE conversation SET config = json_set(config, '$.approvalMode', ?) WHERE id = ?").run(mode, conversation.id)
+  } else {
+    db.prepare('UPDATE work_item SET approvalMode = ? WHERE id = ?').run(mode, conversation.workItemId)
+  }
 }
 
 export function ensureItemSession(db: Database.Database, deps: CoreDeps, workItemId: string, changes: CoreChange[]) {
@@ -66,13 +69,15 @@ export function createConversationApi(
   db: Database.Database,
   deps: CoreDeps,
   notify: (change: CoreChange) => void,
-  overview: OverviewUpdates
+  overview: OverviewUpdates,
+  approvals: ApprovalUpdates
 ): ConversationApi {
   const open = db.transaction((defaults: ConversationConfig) => {
     const existing = assistantId(db)
     if (existing) return { conversation: getConversation(db, existing), created: false }
     const conversation = Conversation.parse({
-      id: deps.newId(), kind: 'assistant', workItemId: null, config: defaults, createdAt: deps.now()
+      id: deps.newId(), kind: 'assistant', workItemId: null, createdAt: deps.now(),
+      config: { ...defaults, approvalMode: currentApprovalMode(db, deps, defaults.engine) }
     })
     db.prepare('INSERT INTO conversation (id, kind, config, createdAt) VALUES (?, ?, ?, ?)')
       .run(conversation.id, conversation.kind, JSON.stringify(conversation.config), conversation.createdAt)
@@ -85,26 +90,27 @@ export function createConversationApi(
 
   const update = db.transaction((id: string, patch: Partial<ConversationConfig>, changes: CoreChange[]) => {
     const conversation = getConversation(db, id)
-    const config = ConversationConfig.parse({ ...conversation.config, ...patch })
+    const before = conversation.config
+    const config = ConversationConfig.parse({ ...before, ...patch })
+    const { engine, model, effort } = config
+    const switched = engine !== before.engine
+    const sharedMode = !switched && patch.approvalMode !== undefined
+      ? writeWorkDefault(db, deps, approvals, engine, { approvalMode: config.approvalMode })
+      : undefined
+    if (switched) config.approvalMode = currentApprovalMode(db, deps, engine)
+    else if (sharedMode !== undefined) config.approvalMode = sharedMode
     let workspaceId: string | undefined
-    if (conversation.workItemId === null) {
-      db.prepare('UPDATE conversation SET config = ? WHERE id = ?').run(JSON.stringify(config), id)
-    } else {
-      const { engine, model, effort } = config
-      const before = conversation.config
-      if (engine !== before.engine) {
-        const { defaults } = getWorkModelContext(db, deps.engineContext())
-        config.approvalMode = defaults[engine].approvalMode ?? 'default'
-      }
-      if (config.approvalMode !== before.approvalMode) saveItemMode(db, conversation.workItemId, config.approvalMode)
-      if (engine !== before.engine || model !== before.model || effort !== before.effort) {
-        db.prepare('UPDATE work_item SET engine = ?, model = ?, effort = ? WHERE id = ?')
-          .run(engine, model, effort, conversation.workItemId)
+    if (switched || model !== before.model || effort !== before.effort) {
+      if (conversation.workItemId === null) {
+        db.prepare('UPDATE conversation SET config = ? WHERE id = ?').run(JSON.stringify(config), id)
+      } else {
+        db.prepare('UPDATE work_item SET engine = ?, model = ?, effort = ?, approvalMode = ? WHERE id = ?')
+          .run(engine, model, effort, config.approvalMode, conversation.workItemId)
         changes.push({ entity: 'work_item', id: conversation.workItemId }, { entity: 'plan', id: null })
         workspaceId = overview.invalidateItem(conversation.workItemId)
       }
     }
-    return { conversation: { ...conversation, config }, workspaceId }
+    return { conversation: { ...conversation, config }, workspaceId, sharedMode }
   })
 
   const view = db.transaction((id: string) => {
@@ -179,10 +185,11 @@ export function createConversationApi(
     },
     updateConversationConfig(id, patch) {
       const changes: CoreChange[] = []
-      const { conversation, workspaceId } = update.immediate(id, patch, changes)
+      const { conversation, workspaceId, sharedMode } = update.immediate(id, patch, changes)
+      if (sharedMode !== undefined) approvals.committed(conversation.config.engine, sharedMode)
       if (workspaceId) changes.push(overview.enqueue(workspaceId))
       changes.forEach(notify)
-      notify({ entity: 'conversation', id })
+      if (sharedMode === undefined) notify({ entity: 'conversation', id })
       return conversation
     },
     getConversationView: view,

@@ -2,7 +2,7 @@ import type { CoreChange } from '../../../../contracts/core.js'
 import { addText, type Append } from './live.js'
 import { useStore } from './store.js'
 
-type Part = 'main' | 'session' | 'list' | 'activity'
+type Part = 'main' | 'session' | 'list' | 'activity' | 'settings'
 const TALK: Part[] = ['main', 'session']
 
 const NEEDS: Partial<Record<CoreChange['entity'], Part[]>> = {
@@ -12,7 +12,8 @@ const NEEDS: Partial<Record<CoreChange['entity'], Part[]>> = {
   workspace: ['list', ...TALK],
   work_item: ['list', ...TALK],
   plan: ['list', 'main'],
-  reminder: ['main']
+  reminder: ['main'],
+  settings: ['settings']
 }
 
 let waiting: (Append & { conversationId: string })[] = []
@@ -55,6 +56,7 @@ function take(list: CoreChange[]): void {
   const quiet = (job: Promise<void>) => job.catch(() => {})
   if (parts.has('list')) void quiet(s.refreshWorkspaces())
   else if (parts.has('activity')) void quiet(s.refreshActivity())
+  if (parts.has('settings')) void quiet(s.refreshSettings())
   const again = (part: Part, job: Promise<void>) =>
     void quiet(job).then(() => {
       connect()

@@ -15,5 +15,9 @@ export const approvalDesc = (t: T, engine: EngineId, mode: string | null): strin
 
 const ASKS_LEAST = ['auto', 'auto_review']
 
-export const hintsMode = (engine: EngineId, mode: string | null, request: ApprovalRequest): boolean =>
-  !!request.again && request.kind !== 'plan' && !ASKS_LEAST.includes(actualApproval(engine, mode))
+export function approvalNotes(engine: EngineId, mode: string, now: string | null, here: boolean, request: ApprovalRequest): { why: TextKey; hint: TextKey | null } {
+  const used = actualApproval(engine, mode)
+  if (actualApproval(engine, now) !== used) return { why: 'approve.subOld', hint: null }
+  const hints = here && !!request.again && request.kind !== 'plan' && !ASKS_LEAST.includes(used)
+  return { why: 'approve.sub', hint: hints ? (request.locked ? 'approve.hintNext' : 'approve.hint') : null }
+}

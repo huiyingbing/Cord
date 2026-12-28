@@ -37,8 +37,8 @@ export const createCore: CreateCore = (deps) => {
   const results = createResultStore(db, deps, notify, coordinator.updates)
   const workspaces = createWorkspaceStore(db, deps, notify, coordinator.discardDeletedSessions, coordinator.updates)
   return {
-    ...createSettingsApi(db, notify),
-    ...createConversationApi(db, deps, notify, coordinator.updates),
+    ...createSettingsApi(db, deps, notify, coordinator.approvals),
+    ...createConversationApi(db, deps, notify, coordinator.updates, coordinator.approvals),
     ...user.api,
     ...records.api,
     ...results.api,

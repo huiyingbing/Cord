@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
-import type { ChangedFile, ConversationView, FileRef, Message, Run } from '../../../../contracts/conversation.js'
+import type { ConversationConfig, ChangedFile, ConversationView, FileRef, Message, Run } from '../../../../contracts/conversation.js'
 import type { ApprovalRequest, EngineId } from '../../../../contracts/engine.js'
 import type { Artifact, Plan, Reminder, SentQuestion } from '../../../../contracts/workspace.js'
 import type { TextKey } from '../i18n/index.js'
@@ -7,7 +7,7 @@ import markUrl from '../assets/cord-mark.svg'
 import { hasWords, type Stage } from '../../../shared/markdown.js'
 import { signedBack, signedOutAt, stopCard, stopKind } from '../lib/agent.js'
 import { call } from '../lib/api.js'
-import { approvalLabel, hintsMode } from '../lib/approval.js'
+import { approvalLabel, approvalNotes } from '../lib/approval.js'
 import { share } from '../lib/live.js'
 import { engineName, useStore, useT, type T } from '../lib/store.js'
 import { refetch, type Act } from '../lib/talk.js'
@@ -148,7 +148,7 @@ export function Timeline({ view, shown, act, variant }: { view: ConversationView
     if (!run) continue
     if (isLatest && view.steps.length > 0) items.push(<Steps key={`${run.id}:steps`} steps={view.steps} running={going(run)} />)
     for (const p of of(approvals))
-      items.push(<ApprovalCard key={`${run.id}:${p.request.requestId}`} run={run} request={p.request} conversationId={conversationId} folder={folder} act={act} />)
+      items.push(<ApprovalCard key={`${run.id}:${p.request.requestId}`} run={run} request={p.request} config={view.conversation.config} conversationId={conversationId} folder={folder} act={act} />)
     if (isLatest) {
       const card = runCard(t, run, view, act, variant)
       if (card) items.push(<div key={`${run.id}:card`}>{card}</div>)
@@ -454,10 +454,14 @@ function StoppedCard({ run, view, act, variant }: { run: Run; view: Conversation
   )
 }
 
-function ApprovalCard({ run, request, conversationId, folder, act }: { run: Run; request: ApprovalRequest; conversationId: string; folder: string | null; act: Act }) {
+function ApprovalCard({ run, request, config, conversationId, folder, act }: { run: Run; request: ApprovalRequest; config: ConversationConfig; conversationId: string; folder: string | null; act: Act }) {
   const t = useT()
   const [sent, setSent] = useState(false)
   const engine = engineName(t, run.engine)
+  const mode = request.approvalMode ?? run.approvalMode
+  const saved = useStore((s) => s.settings?.workDefaults[run.engine].approvalMode ?? null)
+  const here = config.engine === run.engine
+  const { why, hint } = approvalNotes(run.engine, mode, here ? config.approvalMode : saved, here, request)
   const changes = request.changes ?? []
   const detail = [
     request.summary,
@@ -478,7 +482,7 @@ function ApprovalCard({ run, request, conversationId, folder, act }: { run: Run;
           <span className="title">{t(`approve.${request.kind}` as TextKey, { engine })}</span>
           <span className="chip warn">{t('approve.chip')}</span>
         </span>
-        <span className="sub">{t('approve.sub', { mode: approvalLabel(t, run.engine, run.approvalMode) })}</span>
+        <span className="sub">{t(why, { mode: approvalLabel(t, run.engine, mode) })}</span>
         {request.kind === 'plan' ? (
           <Reply text={request.summary} conversationId={conversationId} from={request.requestId} folder={folder} className="detail" />
         ) : (
@@ -493,7 +497,7 @@ function ApprovalCard({ run, request, conversationId, folder, act }: { run: Run;
             {t('approve.deny')}
           </button>
         </div>
-        {hintsMode(run.engine, run.approvalMode, request) && <span className="sub">{t('approve.hint')}</span>}
+        {hint && <span className="sub">{t(hint)}</span>}
       </span>
     </div>
   )

@@ -12,7 +12,7 @@ import { runText, terminate } from '../shared/process.js'
 import { isBackgroundRun } from '../shared/run-kind.js'
 import { composePrompt } from '../shared/prompt.js'
 import { AsyncQueue } from '../shared/queue.js'
-import { markRepeats } from '../shared/repeat.js'
+import { markAsks } from '../shared/asks.js'
 import type { EngineDriver, EngineStatus, LoginSession } from '../types.js'
 import { autoReply, ClaudeMapper, permissionReply, quotaFromUsage } from './mapper.js'
 
@@ -153,12 +153,15 @@ export function createClaudeDriver(options: ClaudeDriverOptions): EngineDriver {
     const events = new AsyncQueue<EngineEvent>()
     const cwd = input.folders[0] ?? emptyDir
     const mapper = new ClaudeMapper({ cwd, read: readText })
-    const mark = markRepeats()
+    let mode = input.approvalMode
+    const switches = new Map<string, string>()
+    const mark = markAsks()
     const file = options.binary === undefined ? findBinary('claude') : options.binary
     const notInstalled: EngineRun = {
       events,
       stop: async () => {},
-      respondApproval: async () => {}
+      respondApproval: async () => {},
+      setApprovalMode: () => {}
     }
     if (!file) {
       events.push({ type: 'error', kind: 'not_installed', message: 'claude not found' })
@@ -176,7 +179,10 @@ export function createClaudeDriver(options: ClaudeDriverOptions): EngineDriver {
         options.onRaw?.(message)
         const reply = autoReply(message)
         if (reply) return void p.write(reply)
-        for (const event of mapper.handle(message)) events.push(event.type === 'approval_request' ? { ...event, request: mark(event.request) } : event)
+        const answer = (message as { response?: { request_id?: string; subtype?: string } }).response
+        const next = switches.get(answer?.request_id ?? '')
+        if (next && answer?.subtype === 'success') mode = next
+        for (const event of mapper.handle(message)) events.push(event.type === 'approval_request' ? { ...event, request: mark(event.request, mode) } : event)
         if (mapper.finished) {
           p.endInput()
           if (mapper.helpers > 0) void terminate(p, 0)
@@ -209,6 +215,12 @@ export function createClaudeDriver(options: ClaudeDriverOptions): EngineDriver {
         p.write(
           permissionReply(requestId, decision === 'approve' ? { behavior: 'allow', updatedInput: ask.input } : { behavior: 'deny', message: 'The user declined this action.' })
         )
+      },
+      setApprovalMode(next: string) {
+        if (next === 'plan' || mapper.finished || mapper.stopRequested) return
+        const id = `mode-${randomUUID()}`
+        switches.set(id, next)
+        p.write({ type: 'control_request', request_id: id, request: { subtype: 'set_permission_mode', mode: next } })
       }
     }
   }

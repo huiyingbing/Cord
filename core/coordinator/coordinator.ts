@@ -2,11 +2,11 @@
 
 import type Database from 'better-sqlite3'
 import type { CoreApi, CoreChange, CoreDeps } from '../../contracts/core.js'
-import type { EngineRun, Step } from '../../contracts/engine.js'
+import type { EngineId, EngineRun, Step } from '../../contracts/engine.js'
 import { assistantInstructions, workItemInstructions } from '../assistant/instructions.js'
 import { createEventStore, runChange } from '../db/run-events.js'
 import { createRunStore, type Dispatch, type Outcome } from '../db/runs.js'
-import { getWorkModelContext } from '../db/settings.js'
+import { getWorkModelContext, type ApprovalUpdates } from '../db/settings.js'
 import { createProgressWriter } from '../db/work-results.js'
 import { assistantHandoffFlags, hasRecentWorkItemConversation } from '../handoff/materials.js'
 import { createMcpAccess, stepList } from '../mcp/server.js'
@@ -57,6 +57,23 @@ export function createCoordinator(db: Database.Database, deps: CoreDeps, notify:
   const writeProgress = createProgressWriter(db, deps, notify, updates)
   const jobs = createAssistantQueue(deps, store, writeProgress, overview, scheduleAssistant)
   let waitingAssistant: string | Dispatch | null = null
+  function waitingRetry(engine: EngineId) {
+    if (waitingAssistant && typeof waitingAssistant !== 'string' && waitingAssistant.run.engine === engine) {
+      return waitingAssistant
+    }
+  }
+  const approvals: ApprovalUpdates = {
+    waitingRunId: engine => waitingRetry(engine)?.run.id,
+    committed(engine, mode) {
+      const pending = waitingRetry(engine)
+      if (pending) pending.run.approvalMode = mode
+      for (const { dispatch, handle, stopping } of active.values()) {
+        if (!stopping && dispatch.run.engine === engine) handle.setApprovalMode(mode)
+      }
+      notify({ entity: 'settings', id: null })
+      notify({ entity: 'conversation', id: null })
+    }
+  }
   const waiting = new Set<() => void>()
   function busy() {
     return active.size > 0 || jobs.pending || waitingAssistant !== null
@@ -151,7 +168,7 @@ export function createCoordinator(db: Database.Database, deps: CoreDeps, notify:
   }
 
   function launch(dispatch: Dispatch, { canRetry = true, announced = false } = {}) {
-    const { run, config, prompt, sessionId } = dispatch
+    const { run, effort, prompt, sessionId } = dispatch
     let handle: EngineRun
     let workspaceId: string | null
     const mcp = createMcpAccess(deps.mcpUrl)
@@ -166,7 +183,7 @@ export function createCoordinator(db: Database.Database, deps: CoreDeps, notify:
           assistantHandoffFlags(dispatch.handoff), context.plans
         )
       handle = deps.engines[run.engine].start({
-        runId: run.id, sessionId, prompt, model: run.model, effort: config.effort, approvalMode: config.approvalMode,
+        runId: run.id, sessionId, prompt, model: run.model, effort, approvalMode: run.approvalMode,
         cordInstructions, customInstructions, memory, workspaceRecord, handoff: dispatch.handoff,
         folders, allowedTools: ['web_search'], mcp
       })
@@ -297,6 +314,7 @@ export function createCoordinator(db: Database.Database, deps: CoreDeps, notify:
   return {
     api,
     updates,
+    approvals,
     updateSteps,
     getOverviewReminder: overview.get,
     handToAssistant(run: Dispatch['run'], workItemId: string, topic: string) {

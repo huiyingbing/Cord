@@ -432,7 +432,7 @@ function MainModel() {
     const c = s.caps[next] ?? (await s.loadCaps(next))
     const model = c?.defaultModel ?? c?.models[0]?.id
     if (!c || !model) return setError(pickerNote(t, engines?.find((e) => e.engine === next), c))
-    await update({ engine: next, model, effort: null, approvalMode: c.defaultApprovalMode })
+    await update({ engine: next, model, effort: null })
   }
 
   return (
@@ -477,18 +477,7 @@ function MainModel() {
             </select>
           </label>
         )}
-        <label>
-          {t('approval.label')}
-          <select value={actualApproval(config.engine, config.approvalMode)} onChange={(e) => void update({ approvalMode: e.target.value })}>
-            {approvalModes(config.engine).map((id) => (
-              <option key={id} value={id}>
-                {approvalLabel(t, config.engine, id)}
-              </option>
-            ))}
-          </select>
-        </label>
       </div>
-      <div className="set-foot">{t('set.approvalNote', { mode: approvalLabel(t, config.engine, config.approvalMode), desc: approvalDesc(t, config.engine, config.approvalMode) })}</div>
       {error && <div className="inline-error">{error}</div>}
     </div>
   )
@@ -583,10 +572,10 @@ function WorkModel({ engine }: { engine: EngineId }) {
       )}
       <div className="work-approval">
         <span className="texts">
-          <span>{t('set.workApproval')}</span>
+          <span>{t('approval.label')}</span>
           <span className="sub">{approvalDesc(t, engine, value.approvalMode)}</span>
         </span>
-        <select aria-label={t('set.workApproval')} value={actualApproval(engine, value.approvalMode)} onChange={(e) => void save({ approvalMode: e.target.value })}>
+        <select aria-label={t('approval.label')} value={actualApproval(engine, value.approvalMode)} onChange={(e) => void save({ approvalMode: e.target.value })}>
           {approvalModes(engine).map((id) => (
             <option key={id} value={id}>
               {approvalLabel(t, engine, id)}

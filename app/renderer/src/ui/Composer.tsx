@@ -226,7 +226,7 @@ export function Composer({ conversation, onSend, error, setError, queuedChars, q
       className="bar-pick h-plain"
       aria-haspopup="menu"
       aria-expanded={menu === 'approval'}
-      aria-label={session ? t('session.approvalLabel', { mode: modeLabel }) : undefined}
+      aria-label={t('approval.now', { mode: modeLabel })}
       onClick={() => setMenu(menu === 'approval' ? null : 'approval')}
     >
       <ShieldIcon />
@@ -427,7 +427,10 @@ function ApprovalMenu({ engine, value, session, onPick }: { engine: EngineId; va
           </span>
         </button>
       ))}
-      <div className="menu-foot">{t(session ? 'approval.footerItem' : 'approval.footer', { engine: engineName(t, engine) })}</div>
+      <div className="menu-foot">
+        {t(`approval.foot.${engine}`)}
+        {!session && t('approval.foot.main')}
+      </div>
     </div>
   )
 }
@@ -452,7 +455,7 @@ function Picker({ config, workItem, onPick }: { config: ConversationConfig; work
   const pickModel = (model: string) => {
     if (!tabCaps) return
     if (tab === config.engine) onPick({ model, effort: keepEffort(tabCaps, model, config.effort) })
-    else onPick(workItem ? { engine: tab, model, effort: workEffort(tab, model, tabCaps) } : { engine: tab, model, effort: null, approvalMode: tabCaps.defaultApprovalMode })
+    else onPick({ engine: tab, model, effort: workItem ? workEffort(tab, model, tabCaps) : null })
   }
   const sameEngine = tab === config.engine
   const efforts = sameEngine ? effortsOf(tabCaps, config.model) : []

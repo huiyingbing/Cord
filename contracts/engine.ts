@@ -102,6 +102,8 @@ export const ApprovalRequest = z.object({
   paths: z.array(z.string()),
   command: z.string().nullable(),
   again: z.boolean().optional(),
+  approvalMode: z.string().min(1).optional(),
+  locked: z.boolean().optional(),
   changes: z.array(FileChange).optional()
 })
 export type ApprovalRequest = z.infer<typeof ApprovalRequest>
@@ -134,6 +136,7 @@ export interface EngineRun {
   readonly events: AsyncIterable<EngineEvent>
   stop(): Promise<void>
   respondApproval(requestId: string, decision: ApprovalDecision): Promise<void>
+  setApprovalMode(mode: string): void
   steer?(text: string): Promise<void>
 }
 

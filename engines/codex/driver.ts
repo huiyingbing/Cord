@@ -9,7 +9,7 @@ import type { PidRegistry } from '../shared/pids.js'
 import { runText, within } from '../shared/process.js'
 import { composePrompt } from '../shared/prompt.js'
 import { AsyncQueue } from '../shared/queue.js'
-import { markRepeats } from '../shared/repeat.js'
+import { markAsks } from '../shared/asks.js'
 import type { EngineDriver, EngineStatus, LoginSession } from '../types.js'
 import { CodexConnection, NoReply } from './connection.js'
 import { isBackgroundRun } from '../shared/run-kind.js'
@@ -168,6 +168,15 @@ export function createCodexDriver(options: CodexDriverOptions): EngineDriver {
     let turnId: string | null = null
     let stopRequested = false
     let conn: CodexConnection | null = null
+    let mode = input.approvalMode
+    let wanted = mode
+    let switched = false
+    let switching = Promise.resolve()
+    const reviewed = new Set<unknown>()
+    const askedUnder = (method: string, params: Json, helper: boolean) => {
+      const confirm = method === 'mcpServer/elicitation/request' && !(params._meta as Json | null | undefined)?.codex_approval_kind
+      return mode === 'auto_review' && (switched || helper) && !confirm && !reviewed.has(params.itemId) ? 'ask' : mode
+    }
     const cleanups: (() => void)[] = []
     const finish = (list: EngineEvent[]) => {
       for (const e of list) events.push(e)
@@ -207,7 +216,7 @@ export function createCodexDriver(options: CodexDriverOptions): EngineDriver {
       const own = await conn.request('config/read', {}).then((r) => codexWorkspaceWrite(r.config), (error: Error) => (error instanceof NoReply ? error : undefined))
       if (own instanceof NoReply) return hung(own)
       if (stopRequested) return fail('crashed', 'stopped before start')
-      const settings = codexTurnSettings(input.approvalMode, input.folders, own)
+      const { thread } = codexTurnSettings(mode, input.folders, own)
       const threadConfig = codexThreadConfig(input)
       const token = input.mcp?.token ?? null
       let threadId: string
@@ -218,10 +227,10 @@ export function createCodexDriver(options: CodexDriverOptions): EngineDriver {
             loaded.delete(input.sessionId)
             await conn.request('thread/unsubscribe', { threadId: input.sessionId })
           }
-          const r = await conn.request('thread/resume', { threadId: input.sessionId, cwd, model: input.model, config: threadConfig, ...settings.thread })
+          const r = await conn.request('thread/resume', { threadId: input.sessionId, cwd, model: input.model, config: threadConfig, ...thread })
           threadId = String((r.thread as Json | undefined)?.id ?? input.sessionId)
         } else {
-          const r = await conn.request('thread/start', { cwd, model: input.model, config: threadConfig, ...settings.thread })
+          const r = await conn.request('thread/start', { cwd, model: input.model, config: threadConfig, ...thread })
           threadId = String((r.thread as Json).id)
         }
       } catch (error) {
@@ -232,7 +241,7 @@ export function createCodexDriver(options: CodexDriverOptions): EngineDriver {
       const helpers = helpersOf.get(threadId) ?? new Set<string>()
       helpersOf.set(threadId, helpers)
       const m = new CodexMapper(threadId, { cwd, read: readText }, helpers, turns)
-      const mark = markRepeats()
+      const mark = markAsks()
       mapper = m
       m.stopRequested = stopRequested
 
@@ -240,6 +249,7 @@ export function createCodexDriver(options: CodexDriverOptions): EngineDriver {
         () => clearTimeout(quiet),
         conn.onNotification((method, params) => {
           if (method === 'account/rateLimits/updated') return finish(m.notification(method, params))
+          if (method === 'item/autoApprovalReview/started') reviewed.add(params.targetItemId)
           if (m.helps(params.threadId)) {
             finish(m.helperNotification(method, params))
             if (method === 'turn/started' && stopRequested) void stopHelpers()
@@ -268,13 +278,16 @@ export function createCodexDriver(options: CodexDriverOptions): EngineDriver {
           }
           const requestId = String(id)
           pending.set(requestId, { id, method, params })
-          events.push({ type: 'approval_request', request: mark(m.approval(requestId, method, params)) })
+          const helper = params.threadId !== threadId
+          const request = { ...m.approval(requestId, method, params), ...((helper || mode === 'read_only') && { locked: true }) }
+          events.push({ type: 'approval_request', request: mark(request, askedUnder(method, params, helper)) })
           return true
         }),
         conn.onExit((detail) => finish(m.connectionLost(detail)))
       )
 
       const effort = await effortFor(input)
+      mode = wanted
       try {
         const r = await conn.request('turn/start', {
           threadId,
@@ -282,15 +295,28 @@ export function createCodexDriver(options: CodexDriverOptions): EngineDriver {
           model: input.model,
           ...(effort ? { effort } : {}),
           cwd,
-          ...settings.turn
+          ...codexTurnSettings(mode, input.folders, own).turn
         })
         turnId = String((r.turn as Json).id)
       } catch (error) {
         return fail(classifyCodexRequestError(error), String(error))
       }
       if (stopRequested) void conn.request('turn/interrupt', { threadId, turnId }).catch(() => {})
+      else if (wanted !== mode) switchMode()
     }
     void run()
+
+    const switchMode = () => {
+      switching = switching.then(async () => {
+        const next = wanted
+        if (!conn || !mapper || mapper.finished || !turnId || stopRequested || next === mode || [next, mode].includes('read_only')) return
+        const { approvalsReviewer } = codexTurnSettings(next).turn
+        const reply = await conn.request('turn/settings/update', { threadId: mapper.threadId, turnId, approvalsReviewer }).catch(() => null)
+        if (reply?.status !== 'applied') return
+        mode = next
+        switched = true
+      })
+    }
 
     let quiet: ReturnType<typeof setTimeout> | undefined
     const settle = () => {
@@ -331,6 +357,10 @@ export function createCodexDriver(options: CodexDriverOptions): EngineDriver {
         if (!p || !conn) return
         pending.delete(requestId)
         conn.respond(p.id, codexApprovalResult(p.method, p.params, decision === 'approve'))
+      },
+      setApprovalMode(next: string) {
+        wanted = next
+        if (turnId) switchMode()
       }
     }
   }

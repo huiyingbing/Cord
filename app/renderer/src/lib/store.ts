@@ -85,6 +85,7 @@ interface State {
   refreshView(): Promise<void>
   refreshWorkspaces(): Promise<void>
   refreshActivity(): Promise<void>
+  refreshSettings(): Promise<void>
   openSession(workItemId: string, tab?: State['sessionTab']): Promise<void>
   closeSession(): void
   toggleSession(): void
@@ -257,6 +258,8 @@ export const useStore = create<State>((set, get) => ({
   }),
 
   refreshActivity: once(async () => setActivity(await call('workItem.activity', undefined))),
+
+  refreshSettings: once(async () => set({ settings: await call('settings.get', undefined) })),
 
   refreshWorkspaces: once(async () => {
     const [list, activity] = await Promise.all([call('workspace.list', undefined), call('workItem.activity', undefined)])

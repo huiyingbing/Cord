@@ -58,6 +58,7 @@ export class CodexConnection {
     })
     this.ready = this.request('initialize', {
       clientInfo: { name: 'cord', title: 'Cord', version: options.version },
+      capabilities: { experimentalApi: true }
     }).then(() => this.p.write({ method: 'initialized' }))
   }
 
