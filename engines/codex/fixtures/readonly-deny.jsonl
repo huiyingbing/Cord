@@ -1,0 +1,52 @@
+{"method":"thread/status/changed","params":{"threadId":"id-1","status":{"type":"active","activeFlags":[]}}}
+{"method":"turn/started","params":{"threadId":"id-1","turn":{"id":"id-2","clientTurnId":null,"rootTurnId":"id-2","items":[],"itemsView":"notLoaded","status":"inProgress","error":null,"startedAt":1797392023,"completedAt":null,"durationMs":null}}}
+{"method":"item/started","params":{"item":{"type":"userMessage","id":"id-3","clientId":null,"content":[{"type":"text","text":"在当前文件夹写一个文件 a.txt，内容是 hi。","text_elements":[]}],"startedAtMs":1797392024211,"completedAtMs":null},"threadId":"id-1","turnId":"id-2","startedAtMs":1797392024211}}
+{"method":"item/completed","params":{"item":{"type":"userMessage","id":"id-3","clientId":null,"content":[{"type":"text","text":"在当前文件夹写一个文件 a.txt，内容是 hi。","text_elements":[]}],"startedAtMs":1797392024211,"completedAtMs":1797392024211},"threadId":"id-1","turnId":"id-2","contentTokenCount":null,"completedAtMs":1797392024211}}
+{"method":"item/started","params":{"item":{"type":"agentMessage","moderation":null,"id":"msg-1","text":"","phase":"commentary","memoryCitation":null,"delivery":null,"questions":null,"startedAtMs":1797392025013,"completedAtMs":null},"threadId":"id-1","turnId":"id-2","startedAtMs":1797392025013}}
+{"method":"item/agentMessage/delta","params":{"threadId":"id-1","turnId":"id-2","itemId":"msg-1","delta":"我"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"id-1","turnId":"id-2","itemId":"msg-1","delta":"会"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"id-1","turnId":"id-2","itemId":"msg-1","delta":"在"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"id-1","turnId":"id-2","itemId":"msg-1","delta":"当前"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"id-1","turnId":"id-2","itemId":"msg-1","delta":"文件"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"id-1","turnId":"id-2","itemId":"msg-1","delta":"夹"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"id-1","turnId":"id-2","itemId":"msg-1","delta":"写"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"id-1","turnId":"id-2","itemId":"msg-1","delta":"入"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"id-1","turnId":"id-2","itemId":"msg-1","delta":" `"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"id-1","turnId":"id-2","itemId":"msg-1","delta":"a"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"id-1","turnId":"id-2","itemId":"msg-1","delta":".txt"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"id-1","turnId":"id-2","itemId":"msg-1","delta":"`"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"id-1","turnId":"id-2","itemId":"msg-1","delta":"，"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"id-1","turnId":"id-2","itemId":"msg-1","delta":"并"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"id-1","turnId":"id-2","itemId":"msg-1","delta":"核"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"id-1","turnId":"id-2","itemId":"msg-1","delta":"对"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"id-1","turnId":"id-2","itemId":"msg-1","delta":"内容"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"id-1","turnId":"id-2","itemId":"msg-1","delta":"。"}}
+{"method":"item/completed","params":{"item":{"type":"agentMessage","moderation":null,"id":"msg-1","text":"我会在当前文件夹写入 `a.txt`，并核对内容。","phase":"commentary","memoryCitation":null,"delivery":null,"questions":null,"startedAtMs":1797392025013,"completedAtMs":1797392025306},"threadId":"id-1","turnId":"id-2","contentTokenCount":19,"completedAtMs":1797392025306}}
+{"method":"item/started","params":{"item":{"type":"commandExecution","id":"exec-id-4","pluginId":null,"scriptPath":null,"command":"/bin/zsh -lc 'printf %s hi > a.txt && cat a.txt'","cwd":"<DIR>","processId":null,"source":"agent","status":"inProgress","commandActions":[{"type":"unknown","command":"printf %s hi > a.txt && cat a.txt"}],"aggregatedOutput":null,"exitCode":null,"durationMs":null,"startedAtMs":1797392025870,"completedAtMs":null},"threadId":"id-1","turnId":"id-2","startedAtMs":1797392025870}}
+{"method":"thread/status/changed","params":{"threadId":"id-1","status":{"type":"active","activeFlags":["waitingOnApproval"]}}}
+{"method":"item/commandExecution/requestApproval","params":{"kind":"command","threadId":"id-1","turnId":"id-2","itemId":"exec-id-4","startedAtMs":1797392025870,"environmentId":"local","reason":"当前文件夹的沙箱权限为只读，是否允许写入 a.txt？","command":"/bin/zsh -lc 'printf %s hi > a.txt && cat a.txt'","cwd":"<DIR>","commandActions":[{"type":"unknown","command":"printf %s hi > a.txt && cat a.txt"}],"proposedExecpolicyAmendment":["/bin/zsh","-lc","printf %s hi > a.txt && cat a.txt"],"availableDecisions":["accept",{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":["/bin/zsh","-lc","printf %s hi > a.txt && cat a.txt"]}},"cancel"]},"id":1}
+{"method":"serverRequest/resolved","params":{"threadId":"id-1","requestId":1}}
+{"method":"thread/status/changed","params":{"threadId":"id-1","status":{"type":"active","activeFlags":[]}}}
+{"method":"item/completed","params":{"item":{"type":"commandExecution","id":"exec-id-4","pluginId":null,"scriptPath":null,"command":"/bin/zsh -lc 'printf %s hi > a.txt && cat a.txt'","cwd":"<DIR>","processId":null,"source":"agent","status":"declined","commandActions":[{"type":"unknown","command":"printf %s hi > a.txt && cat a.txt"}],"aggregatedOutput":null,"exitCode":null,"durationMs":null,"startedAtMs":1797392025870,"completedAtMs":1797392025872},"threadId":"id-1","turnId":"id-2","contentTokenCount":null,"completedAtMs":1797392025872}}
+{"method":"thread/tokenUsage/updated","params":{"threadId":"id-1","turnId":"id-2","tokenUsage":{"total":{"totalTokens":11472,"inputTokens":11386,"cachedInputTokens":0,"cacheWriteInputTokens":0,"outputTokens":86,"reasoningOutputTokens":0},"last":{"totalTokens":11472,"inputTokens":11386,"cachedInputTokens":0,"cacheWriteInputTokens":0,"outputTokens":86,"reasoningOutputTokens":0},"modelContextWindow":475000}}}
+{"method":"item/started","params":{"item":{"type":"agentMessage","moderation":null,"id":"msg-2","text":"","phase":"final_answer","memoryCitation":null,"delivery":null,"questions":null,"startedAtMs":1797392026748,"completedAtMs":null},"threadId":"id-1","turnId":"id-2","startedAtMs":1797392026748}}
+{"method":"item/agentMessage/delta","params":{"threadId":"id-1","turnId":"id-2","itemId":"msg-2","delta":"写"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"id-1","turnId":"id-2","itemId":"msg-2","delta":"入"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"id-1","turnId":"id-2","itemId":"msg-2","delta":"授权"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"id-1","turnId":"id-2","itemId":"msg-2","delta":"请求"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"id-1","turnId":"id-2","itemId":"msg-2","delta":"被"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"id-1","turnId":"id-2","itemId":"msg-2","delta":"拒"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"id-1","turnId":"id-2","itemId":"msg-2","delta":"绝"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"id-1","turnId":"id-2","itemId":"msg-2","delta":"，"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"id-1","turnId":"id-2","itemId":"msg-2","delta":"`"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"id-1","turnId":"id-2","itemId":"msg-2","delta":"a"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"id-1","turnId":"id-2","itemId":"msg-2","delta":".txt"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"id-1","turnId":"id-2","itemId":"msg-2","delta":"`"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"id-1","turnId":"id-2","itemId":"msg-2","delta":" 未"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"id-1","turnId":"id-2","itemId":"msg-2","delta":"写"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"id-1","turnId":"id-2","itemId":"msg-2","delta":"入"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"id-1","turnId":"id-2","itemId":"msg-2","delta":"。"}}
+{"method":"item/completed","params":{"item":{"type":"agentMessage","moderation":null,"id":"msg-2","text":"写入授权请求被拒绝，`a.txt` 未写入。","phase":"final_answer","memoryCitation":null,"delivery":null,"questions":null,"startedAtMs":1797392026748,"completedAtMs":1797392026986},"threadId":"id-1","turnId":"id-2","contentTokenCount":17,"completedAtMs":1797392026986}}
+{"method":"thread/tokenUsage/updated","params":{"threadId":"id-1","turnId":"id-2","tokenUsage":{"total":{"totalTokens":23009,"inputTokens":22903,"cachedInputTokens":11264,"cacheWriteInputTokens":0,"outputTokens":106,"reasoningOutputTokens":0},"last":{"totalTokens":11537,"inputTokens":11517,"cachedInputTokens":11264,"cacheWriteInputTokens":0,"outputTokens":20,"reasoningOutputTokens":0},"modelContextWindow":475000}}}
+{"method":"thread/status/changed","params":{"threadId":"id-1","status":{"type":"idle"}}}
+{"method":"turn/completed","params":{"threadId":"id-1","turn":{"id":"id-2","clientTurnId":null,"rootTurnId":"id-2","items":[{"type":"agentMessage","moderation":null,"id":"msg-2","text":"写入授权请求被拒绝，`a.txt` 未写入。","phase":"final_answer","memoryCitation":null,"delivery":null,"questions":null,"startedAtMs":1797392026748,"completedAtMs":1797392026986}],"itemsView":"summary","status":"completed","error":null,"startedAt":1797392023,"completedAt":1797392026,"durationMs":3799}}}

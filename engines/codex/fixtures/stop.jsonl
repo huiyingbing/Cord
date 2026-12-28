@@ -1,0 +1,19 @@
+{"method":"thread/status/changed","params":{"threadId":"id-1","status":{"type":"active","activeFlags":[]}}}
+{"method":"turn/started","params":{"threadId":"id-1","turn":{"id":"id-2","clientTurnId":null,"rootTurnId":"id-2","items":[],"itemsView":"notLoaded","status":"inProgress","error":null,"startedAt":1797392027,"completedAt":null,"durationMs":null}}}
+{"method":"item/started","params":{"item":{"type":"userMessage","id":"id-3","clientId":null,"content":[{"type":"text","text":"写一篇 800 字的文章，讲城市里的秋天，直接写在回复里。","text_elements":[]}],"startedAtMs":1797392027917,"completedAtMs":null},"threadId":"id-1","turnId":"id-2","startedAtMs":1797392027917}}
+{"method":"item/completed","params":{"item":{"type":"userMessage","id":"id-3","clientId":null,"content":[{"type":"text","text":"写一篇 800 字的文章，讲城市里的秋天，直接写在回复里。","text_elements":[]}],"startedAtMs":1797392027917,"completedAtMs":1797392027917},"threadId":"id-1","turnId":"id-2","contentTokenCount":null,"completedAtMs":1797392027917}}
+{"method":"item/started","params":{"item":{"type":"agentMessage","moderation":null,"id":"msg-1","text":"","phase":"final_answer","memoryCitation":null,"delivery":null,"questions":null,"startedAtMs":1797392028657,"completedAtMs":null},"threadId":"id-1","turnId":"id-2","startedAtMs":1797392028657}}
+{"method":"item/agentMessage/delta","params":{"threadId":"id-1","turnId":"id-2","itemId":"msg-1","delta":"#"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"id-1","turnId":"id-2","itemId":"msg-1","delta":" 城"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"id-1","turnId":"id-2","itemId":"msg-1","delta":"市"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"id-1","turnId":"id-2","itemId":"msg-1","delta":"里的"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"id-1","turnId":"id-2","itemId":"msg-1","delta":"秋"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"id-1","turnId":"id-2","itemId":"msg-1","delta":"天"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"id-1","turnId":"id-2","itemId":"msg-1","delta":"\n\n"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"id-1","turnId":"id-2","itemId":"msg-1","delta":"城市"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"id-1","turnId":"id-2","itemId":"msg-1","delta":"里的"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"id-1","turnId":"id-2","itemId":"msg-1","delta":"秋"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"id-1","turnId":"id-2","itemId":"msg-1","delta":"天"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"id-1","turnId":"id-2","itemId":"msg-1","delta":"，是"}}
+{"method":"thread/status/changed","params":{"threadId":"id-1","status":{"type":"idle"}}}
+{"method":"turn/completed","params":{"threadId":"id-1","turn":{"id":"id-2","clientTurnId":null,"rootTurnId":"id-2","items":[],"itemsView":"notLoaded","status":"interrupted","error":null,"startedAt":1797392027,"completedAt":1797392028,"durationMs":1818}}}

@@ -1,12 +1,8 @@
 {
   "extends": "./tsconfig.base.json",
   "compilerOptions": {
-    "lib": [
-      "ES2023"
-    ],
-    "types": [
-      "node"
-    ]
+    "lib": ["ES2023"],
+    "types": ["node"]
   },
   "include": [
     "contracts/**/*.ts",
@@ -15,6 +11,9 @@
     "app/main/**/*.ts",
     "app/preload/**/*.ts",
     "app/shared/**/*.ts",
-    "electron.vite.config.ts"
+    "tests/**/*.ts",
+    "e2e/**/*.ts",
+    "electron.vite.config.ts",
+    "vitest.config.ts"
   ]
 }

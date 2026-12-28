@@ -1,0 +1,14 @@
+{"type":"system","subtype":"init","session_id":"id-1","model":"claude-haiku-5-5"}
+{"type":"system","subtype":"status","status":"requesting","session_id":"id-1"}
+{"type":"stream_event","event":{"type":"message_start","message":{"model":"claude-haiku-5-5","role":"assistant","content":[]}},"session_id":"id-1","parent_tool_use_id":null}
+{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}},"session_id":"id-1","parent_tool_use_id":null}
+{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"你刚才让我"}},"session_id":"id-1","parent_tool_use_id":null}
+{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"回复的"}},"session_id":"id-1","parent_tool_use_id":null}
+{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"是：你"}},"session_id":"id-1","parent_tool_use_id":null}
+{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"好，Cord"}},"session_id":"id-1","parent_tool_use_id":null}
+{"type":"assistant","message":{"model":"claude-haiku-5-5","role":"assistant","content":[{"type":"text","text":"你刚才让我回复的是：你好，Cord"}]},"parent_tool_use_id":null,"session_id":"id-1"}
+{"type":"stream_event","event":{"type":"content_block_stop","index":0},"session_id":"id-1","parent_tool_use_id":null}
+{"type":"stream_event","event":{"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null,"stop_details":null,"container":null}},"session_id":"id-1","parent_tool_use_id":null}
+{"type":"stream_event","event":{"type":"message_stop"},"session_id":"id-1","parent_tool_use_id":null}
+{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","unifiedWindows":{"five_hour":{"utilization":0.25,"resetsAt":1800000000},"seven_day":{"utilization":0.5,"resetsAt":1800500000}}},"session_id":"id-1"}
+{"session_id":"id-1","usage":{"input_tokens":2,"cache_creation_input_tokens":435,"cache_read_input_tokens":3454,"output_tokens":19},"is_error":false,"subtype":"success","api_error_status":null,"result":"你刚才让我回复的是：你好，Cord","type":"result"}

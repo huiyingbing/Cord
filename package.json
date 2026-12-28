@@ -10,8 +10,12 @@
   "scripts": {
     "dev": "electron-vite dev",
     "typecheck": "tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.web.json --noEmit",
+    "test:core": "node scripts/electron-node.mjs node_modules/vitest/vitest.mjs run --project core",
+    "test": "npm run test:unit && npm run build && npm run test:e2e",
+    "test:unit": "node scripts/electron-node.mjs node_modules/vitest/vitest.mjs run --project core --project app",
     "check:i18n": "node scripts/check-i18n.mjs",
     "build": "npm run typecheck && npm run check:i18n && electron-vite build",
+    "test:e2e": "vitest run --project e2e",
     "package": "node scripts/package.mjs"
   },
   "dependencies": {
@@ -40,7 +44,9 @@
     "electron": "^45.7.0",
     "electron-builder": "^26.18.0",
     "electron-vite": "^6.0.0",
+    "playwright-core": "^1.66.0",
     "typescript": "^7.0.2",
-    "vite": "^8.4.4"
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2"
   }
 }
