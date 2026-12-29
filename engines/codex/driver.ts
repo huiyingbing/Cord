@@ -219,6 +219,7 @@ export function createCodexDriver(options: CodexDriverOptions): EngineDriver {
       if (stopRequested) return fail('crashed', 'stopped before start')
       const { thread } = codexTurnSettings(mode, input.folders, own)
       const threadConfig = codexThreadConfig(input)
+      const background = isBackgroundRun(input)
       const token = input.mcp?.token ?? null
       let threadId: string
       try {
@@ -231,7 +232,7 @@ export function createCodexDriver(options: CodexDriverOptions): EngineDriver {
           const r = await conn.request('thread/resume', { threadId: input.sessionId, cwd, model: input.model, config: threadConfig, ...thread })
           threadId = String((r.thread as Json | undefined)?.id ?? input.sessionId)
         } else {
-          const r = await conn.request('thread/start', { cwd, model: input.model, config: threadConfig, ...thread })
+          const r = await conn.request('thread/start', { cwd, model: input.model, config: threadConfig, ...thread, ...(background && { ephemeral: true }) })
           threadId = String((r.thread as Json).id)
         }
       } catch (error) {
@@ -239,6 +240,11 @@ export function createCodexDriver(options: CodexDriverOptions): EngineDriver {
         return fail(classifyCodexRequestError(error), String(error))
       }
       loaded.set(threadId, token)
+      if (background) void events.whenEnded.then(() => {
+        loaded.delete(threadId)
+        helpersOf.delete(threadId)
+        return using.request('thread/unsubscribe', { threadId }).catch(() => {})
+      })
       events.push({ type: 'session', sessionId: threadId })
       const helpers = helpersOf.get(threadId) ?? new Set<string>()
       helpersOf.set(threadId, helpers)

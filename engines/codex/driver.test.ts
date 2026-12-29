@@ -122,6 +122,27 @@ async function turn(approvalMode: string) {
   return { policy, configReads: sent.filter((m) => m.method === 'config/read').map((m) => m.params) }
 }
 
+describe('what stays in the Codex app', () => {
+  const threads = () => sentSoFar().filter((m) => m.method.startsWith('thread/'))
+
+  it("doesn't save Cord's own background conversations, and lets each go when it ends", async () => {
+    setup()
+    for await (const event of driver!.start({ ...input('ask'), folders: [], mcp: null, allowedTools: [] }).events) void event
+    await pause(50)
+    expect(threads().map((m) => m.method)).toEqual(['thread/start', 'thread/unsubscribe'])
+    expect(threads()[0]!.params.ephemeral).toBe(true)
+    expect(threads()[1]!.params).toEqual({ threadId: 't1' })
+  })
+
+  it('saves the main chat and work items, so they can be resumed', async () => {
+    setup()
+    for await (const event of driver!.start(input('ask')).events) void event
+    await pause(50)
+    expect(threads().map((m) => m.method)).toEqual(['thread/start'])
+    expect(threads()[0]!.params).not.toHaveProperty('ephemeral')
+  })
+})
+
 describe('resuming a Codex conversation that is gone', () => {
   const resumed = async (reply: string) => {
     setup()
