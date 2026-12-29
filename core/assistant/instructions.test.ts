@@ -55,9 +55,9 @@ it('matches the full Assistant, work item, summary and overview prompts and both
   }).toEqual({
     main: '015de0ac78ab79b6757c8b8eafc9bd9dfbbf29b3f071f53aeada4ba14e171329',
     mainTools: 'b502decb71765b82d5cf38b7bbe6cf834981bab47ff3d8cdf6de7f0d8bab2f15',
-    item: 'a5442f6a0a76940ec072b9ef13aa5573e30b2a758b78d8f05a20b45920d6bfcb',
-    itemTools: '58467f72a4ae674dd50cd5a3087dca25bfa47e1962b4f3e2475fd7254904524c',
-    summary: '0f65a742562b87a48612b31487d7ebe6b67da7c3bf69c52479cb1ef4258269ee',
+    item: '2acee94d12891f081cee300ac811319d61026320b821c8979b7198152956193a',
+    itemTools: '57bf0f21bdcab09983a6adc5cba8b8b9b5adc1dd96f1011c57b3fa1aa9e1717d',
+    summary: 'd9149fa6c27b12e830449d1db754bdca656faa87002e7c8d85fbb68f7ae449dc',
     overview: 'd5de35754a57478a8f80f6aff1e111fa608fed2545cb9454822ff6c18416b774'
   })
 })

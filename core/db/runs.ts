@@ -2,10 +2,11 @@ import Database from 'better-sqlite3'
 import { FileRef, type Conversation, type ConversationConfig, type Message, type Run } from '../../contracts/conversation.js'
 import type { CoreChange, CoreDeps } from '../../contracts/core.js'
 import type { EngineErrorKind } from '../../contracts/engine.js'
-import type { PlanConfig } from '../../contracts/workspace.js'
+import type { PlanConfig, WorkItem } from '../../contracts/workspace.js'
 import { insertUsage } from '../data/usage.js'
 import { assistantHandoff, messagePrompt, firstHandoff, firstPrompt, introduce, queueAssistantHandoff, switchHandoff } from '../handoff/materials.js'
 import { artifactPath } from '../mcp/artifact.js'
+import type { HandoffRequest } from '../mcp/server.js'
 import { getWorkspaceRecord } from './workspace-record.js'
 import { assistantId, ensureItemSession, getConversation, saveConversationMode } from './conversations.js'
 import { insertAssistantMessage } from './entries.js'
@@ -320,6 +321,10 @@ export function createRunStore(db: Database.Database, deps: CoreDeps) {
     summaryContext: db.transaction((job: SummaryJob) => {
       if (summaryOutdated(db, job)) return null
       const { run, workItemId } = job
+      const item = db.prepare<[string], Pick<WorkItem, 'title' | 'description'>>(
+        'SELECT title, description FROM work_item WHERE id = ?'
+      ).get(workItemId)
+      if (!item) return null
       const messages = db.prepare<[string, string], { author: string; text: string }>(`
         SELECT author, text FROM message WHERE conversationId = ?
           AND seq <= (SELECT seq FROM message WHERE id = ?)
@@ -328,7 +333,7 @@ export function createRunStore(db: Database.Database, deps: CoreDeps) {
       const progress = latestProgress.get(workItemId)
       const currentProgress = progress && { text: progress.text }
       const { config } = getConversation(db, assistantId(db) ?? run.conversationId)
-      return { customInstructions: getCustomInstructions(db), memory: '', config, messages, currentProgress }
+      return { customInstructions: getCustomInstructions(db), memory: '', config, item, messages, currentProgress }
     }),
     context: db.transaction((workItemId: string | null) => {
       const user = userContext()
@@ -360,8 +365,8 @@ export function createRunStore(db: Database.Database, deps: CoreDeps) {
       return { ...user, item: null, workspaces, entered, folders, workspaceRecord, plans }
     }),
     enter: enter.immediate,
-    queueHandoff: db.transaction((run: Run, workItemId: string, topic: string) =>
-      queueAssistantHandoff(db, deps, run, workItemId, topic)
+    queueHandoff: db.transaction((run: Run, workItemId: string, input: HandoffRequest) =>
+      queueAssistantHandoff(db, deps, run, workItemId, input, readInputs.all(run.id))
     ).immediate,
     dispatchHandoff() {
       try {

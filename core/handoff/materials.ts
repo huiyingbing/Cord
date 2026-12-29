@@ -10,6 +10,7 @@ import { insertActivity, insertAssistantMessage, insertNote } from '../db/entrie
 import { shortDate } from '../db/work-item.js'
 import { listArtifacts, prepareLatestProgress } from '../db/work-results.js'
 import { getWorkspace, workspaceOf } from '../db/workspace-data.js'
+import type { HandoffRequest } from '../mcp/server.js'
 
 interface StoredMessage {
   text: string
@@ -37,7 +38,8 @@ export function messagePrompt(input: StoredMessage, text = input.text) {
 export const firstPrompt = 'Use the handoff to begin this work item. First explain your plan in the language of the work item.'
 
 export function queueAssistantHandoff(
-  db: Database.Database, deps: CoreDeps, run: Run, workItemId: string, topic: string
+  db: Database.Database, deps: CoreDeps, run: Run, workItemId: string,
+  { topic, details }: HandoffRequest, inputs: StoredMessage[]
 ): CoreChange[] {
   const main = assistantId(db)
   if (!main) throw new Error('CORE_NO_ASSISTANT')
@@ -46,10 +48,8 @@ export function queueAssistantHandoff(
     WHERE i.id = ?
   `).get(workItemId)
   if (!item) throw new Error('CORE_WORK_ITEM_NOT_FOUND')
-  const last = db.prepare<[string], StoredMessage>(`
-    SELECT text, files, refs FROM message WHERE conversationId = ? AND delivery = 'sent' ORDER BY seq DESC LIMIT 1
-  `).get(run.conversationId)
-  const handoff = record({ workspace: item.name, workItem: item.title, topic, userMessage: last ? messagePrompt(last) : null })
+  const userMessages = inputs.map(input => messagePrompt(input))
+  const handoff = record({ workspace: item.name, workItem: item.title, topic, details, userMessages })
   db.prepare('INSERT INTO pending_handoff (conversationId, handoff) VALUES (?, ?)').run(main, handoff)
   const now = deps.now()
   const note = insertNote(db, deps, run.conversationId, deps.t('session.handedToAssistant', { topic }), now)
@@ -197,8 +197,8 @@ export function assistantHandoff(
   `).all(id, restartingRunId)
   const topics = pending.map(row => {
     const data = JSON.parse(row.handoff)
-    const { workspace, workItem, topic, userMessage } = data.topics?.at(-1) ?? data
-    return { workspace, workItem, topic, userMessage }
+    const { workspace, workItem, topic, details, userMessages, userMessage } = data.topics?.at(-1) ?? data
+    return { workspace, workItem, topic, details, userMessages, userMessage }
   })
   if (topic) topics.push(JSON.parse(topic))
   const recent = recentMessages(db, id, engine)

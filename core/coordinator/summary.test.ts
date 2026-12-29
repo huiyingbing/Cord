@@ -65,6 +65,8 @@ it('uses the work item model in a separate summary session when no main conversa
   expect(claude.summaries).toHaveLength(1)
   expect(claude.summaries[0]!.input).toMatchObject({ model: 'work-model', approvalMode: 'ask', sessionId: null })
   expect(claude.summaries[0]!.input.prompt).toMatch(/current progress\s+none/i)
+  expect(claude.summaries[0]!.input.prompt).toContain('Venue')
+  expect(claude.summaries[0]!.input.prompt).toContain('not provided by the user')
   expect(core.listProgress(item)).toMatchObject([{ text: 'Quotes collected', author: 'assistant', sourceMessageId: null }])
   core.sendMessage(session, 'Continue')
   expect(claude.last.input.sessionId).toBe('work')

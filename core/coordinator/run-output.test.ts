@@ -298,7 +298,9 @@ it('summarizes a turn with only steps, clears steps after ask_user and skips sum
   expect(assistant.summaries).toHaveLength(2)
   core.sendMessage(session, 'Another topic')
   await report()
-  expect(toolFailed(await callTool(core, engine.last, 'hand_to_assistant', { topic: 'Check the weather' }))).toBe(false)
+  expect(toolFailed(await callTool(core, engine.last, 'hand_to_assistant', {
+    topic: 'Check the weather', details: 'Track the forecast for the trip.'
+  }))).toBe(false)
   engine.last.finish()
   assistant.last.finish()
   await core.idle()

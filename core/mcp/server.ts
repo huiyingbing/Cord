@@ -2,14 +2,16 @@
 
 import { randomBytes } from 'node:crypto'
 import { z } from 'zod'
-import type { Run } from '../../contracts/conversation.js'
+import { countChars, type Run } from '../../contracts/conversation.js'
 import type { CoreApi, McpReply } from '../../contracts/core.js'
 import { Step, type EngineId, type McpAccess } from '../../contracts/engine.js'
 import {
   assistantRecordDescription, recordDescription, dueDescription, artifactDescription, askUserDescription, handToAssistantDescription, progressDescription,
   proposePlanDescription, assistantRememberDescription, itemRememberDescription, sendQuestionDescription, stepsDescription
 } from '../assistant/instructions.js'
-import { MAX_PROGRESS_CHARS, MAX_PROGRESS_WORDS, MAX_SHORT_TEXT_CHARS, MAX_STEPS, withinShortTextLimit } from '../assistant/limits.js'
+import {
+  MAX_HANDOFF_DETAILS_CHARS, MAX_PROGRESS_CHARS, MAX_PROGRESS_WORDS, MAX_SHORT_TEXT_CHARS, MAX_STEPS, withinShortTextLimit
+} from '../assistant/limits.js'
 import { PlanHasWorkspaceError } from '../db/plan-replacement.js'
 import { nonBlank, proposal, type Proposal } from './proposal.js'
 
@@ -40,8 +42,11 @@ const artifact = z.strictObject({ path: z.string().min(1).regex(/^[^\0]+$/, 'Pro
 const question = z.strictObject({ question: nonBlank })
 const sentQuestion = question.extend({ workItemId: z.string().min(1) })
 const handoff = z.strictObject({
-  topic: nonBlank.refine(withinShortTextLimit, `Shorten the topic to at most ${MAX_SHORT_TEXT_CHARS} characters.`)
+  topic: nonBlank.refine(withinShortTextLimit, `Shorten the topic to at most ${MAX_SHORT_TEXT_CHARS} characters.`),
+  details: nonBlank.refine(text => countChars(text) <= MAX_HANDOFF_DETAILS_CHARS,
+    `Shorten the details to at most ${MAX_HANDOFF_DETAILS_CHARS} characters.`)
 })
+export type HandoffRequest = z.infer<typeof handoff>
 
 function tool(name: string, description: string, schema: z.ZodType) {
   return { name, description, inputSchema: z.toJSONSchema(schema, { io: 'input' }) }
@@ -95,7 +100,7 @@ interface Actions {
   submitArtifact(run: Run, workItemId: string, path: string): void
   askUser(run: Run, question: string): void
   sendQuestion(run: Run, workItemId: string, question: string): void
-  handToAssistant(run: Run, workItemId: string, topic: string): void
+  handToAssistant(run: Run, workItemId: string, input: HandoffRequest): void
 }
 
 function toolResult(text: string, isError = false) {
@@ -121,8 +126,8 @@ function callTool(actions: Actions, { run, workspaceId, workItemId }: McpRun, pa
     if (name === 'hand_to_assistant' && workItemId !== null) {
       const input = handoff.safeParse(args)
       if (!input.success) return invalid(input.error)
-      actions.handToAssistant(run, workItemId, input.data.topic)
-      return toolResult('Transferred to Assistant. Tell the user in one sentence that Assistant will handle it. Do not discuss the topic here.')
+      actions.handToAssistant(run, workItemId, input.data)
+      return toolResult('Transferred. Say in one sentence that Assistant will handle this topic in the main conversation. Do not elaborate on it here.')
     }
     if (name === 'update_progress' && workItemId !== null) {
       const entry = progress.safeParse(args)

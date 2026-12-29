@@ -9,7 +9,7 @@ import { createRunStore, type Dispatch, type Outcome } from '../db/runs.js'
 import { getWorkModelContext, type ApprovalUpdates } from '../db/settings.js'
 import { createProgressWriter } from '../db/work-results.js'
 import { assistantHandoffFlags, hasRecentWorkItemConversation } from '../handoff/materials.js'
-import { createMcpAccess, stepList } from '../mcp/server.js'
+import { createMcpAccess, stepList, type HandoffRequest } from '../mcp/server.js'
 import { createOverviewStore, type OverviewUpdates } from '../reminders/overview.js'
 import { createAssistantQueue } from './summary.js'
 
@@ -328,9 +328,9 @@ export function createCoordinator(db: Database.Database, deps: CoreDeps, notify:
     approvals,
     updateSteps,
     getOverviewReminder: overview.get,
-    handToAssistant(run: Dispatch['run'], workItemId: string, topic: string) {
+    handToAssistant(run: Dispatch['run'], workItemId: string, input: HandoffRequest) {
       const current = requireActiveRun(run)
-      const changes = store.queueHandoff(run, workItemId, topic)
+      const changes = store.queueHandoff(run, workItemId, input)
       changes.forEach(notify)
       scheduleAssistant()
       current.skipSummary = true

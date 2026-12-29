@@ -43,8 +43,8 @@ function main() {
   return core.openAssistantConversation({ engine: 'codex', model: 'A', effort: null, approvalMode: 'ask' }).id
 }
 
-function transfer(topic: string) {
-  return callTool(core, agent.last, 'hand_to_assistant', { topic })
+function transfer(topic: string, details = 'The user wants help arranging a trip.') {
+  return callTool(core, agent.last, 'hand_to_assistant', { topic, details })
 }
 
 it('maps each mention of identically named files to its path even when the handoff omits the message', async () => {
@@ -62,8 +62,10 @@ it('maps each mention of identically named files to its path even when the hando
   const first = refTo(text, b)
   const second = refTo(text, a, first.end)
   core.sendMessage('item', text, [first, second, refTo(text, b, second.end)])
-  expect(toolFailed(await transfer('Review contracts'))).toBe(false)
-  const original: string = JSON.parse(assistant.last.input.handoff!).userMessage
+  expect(toolFailed(await transfer('Review contracts', 'Compare both contracts.'))).toBe(false)
+  const { userMessages } = JSON.parse(assistant.last.input.handoff!)
+  expect(userMessages).toEqual([agent.last.input.prompt])
+  const original: string = userMessages[0]
   function pathsInOrder(prompt: string) {
     return prompt.split('\n').filter(line => line.includes(folder))
   }
@@ -93,10 +95,73 @@ it('requires a main conversation after migration but accepts a first-turn handof
   expect(core.getConversationView('item')).toEqual(before)
   expect(core.listActivity('w')).toEqual(history)
   const topic = '𠮷'.repeat(200) // Chinese on purpose: The same character fits exactly 200 times.
-  expect(toolFailed(await transfer('  ' + topic + '\n'))).toBe(false)
+  const details = 'The user requested help booking flights.'
+  expect(toolFailed(await transfer('  ' + topic + '\n', details))).toBe(false)
   expect(assistant.last.input.handoff).toContain(topic)
+  expect(JSON.parse(assistant.last.input.handoff!)).toEqual({
+    workspace: 'Admissions', workItem: 'Verify data', topic, details, userMessages: []
+  })
   expect(core.getConversationView(id).runs).toMatchObject([{ userMessageIds: [] }])
   expect(core.schemaVersion()).toBe(20)
+})
+
+it('requires both handoff fields and counts trimmed details by Unicode code point', async () => {
+  main()
+  core.sendMessage('item', 'Please arrange a trip.')
+  const list = await core.handleMcp(agent.last.input.mcp!.token, { jsonrpc: '2.0', id: 1, method: 'tools/list' })
+  const { tools } = (list.body as { result: { tools: { name: string; inputSchema: unknown }[] } }).result
+  expect(tools.find(tool => tool.name === 'hand_to_assistant')?.inputSchema).toMatchObject({
+    required: expect.arrayContaining(['topic', 'details']), additionalProperties: false
+  })
+  const details = '📌'.repeat(4000)
+  const before = core.getConversationView('item')
+  for (const args of [
+    { topic: 'Trip' }, { details }, { topic: 'Trip', details: '\n ' },
+    { topic: 'Trip', details: details + 'x' }, { topic: 'Trip', details, userMessages: ['Other input'] }
+  ]) {
+    expect(toolFailed(await callTool(core, agent.last, 'hand_to_assistant', args))).toBe(true)
+  }
+  expect(core.getConversationView('item')).toEqual(before)
+  expect(core.listActivity('w')).toEqual([])
+  expect(assistant.runs).toHaveLength(0)
+  expect(toolFailed(await transfer('A', '  ' + details + '\n'))).toBe(false)
+  expect(JSON.parse(assistant.last.input.handoff!).details).toBe(details)
+})
+
+it('passes only the inputs delivered on each automatic and manual retry, in order', async () => {
+  const id = main()
+  core.sendMessage('item', 'Verify the spreadsheet')
+  core.sendMessage('item', 'Arrange a ferry')
+  core.sendMessage('item', 'Two passengers')
+  agent.last.finish()
+  await waitFor(() => agent.runs.length === 2)
+  core.sendMessage('item', 'Make that three')
+  agent.last.fail('network')
+  await waitFor(() => agent.runs.length === 3)
+  expect(toolFailed(await transfer('Ferry', 'Two passengers'))).toBe(false)
+  expect(JSON.parse(assistant.last.input.handoff!).userMessages).toEqual(['Arrange a ferry', 'Two passengers'])
+  assistant.last.finish()
+  agent.last.fail('crashed')
+  await core.idle()
+  core.retryRun(agent.last.input.runId)
+  core.sendMessage('item', 'Still queued')
+  expect(toolFailed(await transfer('Ferry', 'Changed from two passengers to three'))).toBe(false)
+  expect(JSON.parse(assistant.last.input.handoff!).userMessages).toEqual([
+    'Arrange a ferry', 'Two passengers', 'Make that three'
+  ])
+  let idle = false
+  const done = core.idle().then(() => { idle = true })
+  assistant.last.finish()
+  await waitFor(() => core.getConversationView(id).runs.at(-1)?.status === 'completed')
+  expect(idle).toBe(false)
+  const retry = agent.last
+  retry.finish()
+  await waitFor(() => agent.last !== retry)
+  expect(agent.last.input.prompt).toBe('Still queued')
+  expect(idle).toBe(false)
+  agent.last.finish()
+  await done
+  expect(assistant.runs).toHaveLength(2)
 })
 
 it('resumes the main session with sent messages only and waits for the Assistant to finish', async () => {
@@ -123,6 +188,8 @@ it('resumes the main session with sent messages only and waits for the Assistant
     expect(take.input.handoff).toContain(field)
   }
   expect(take.input.handoff).not.toContain('Still queued')
+  expect(take.input.cordInstructions).toContain('userMessages')
+  expect(take.input.cordInstructions).toContain('details')
   expect(take.input.cordInstructions).toContain('你在「工作项」里提到') // Chinese on purpose: Checks the literal handoff example in the Assistant prompt.
   expect(core.withdrawMessage(queued.id)).toBe(true)
   const note = core.getConversationView('item').messages.at(-1)!
@@ -389,6 +456,47 @@ it('retries two pending topics after restart with their original messages intact
   expect(JSON.parse(agent.last.input.handoff!)).toEqual({
     recentConversation: [{ author: 'user', text: 'Continue' }]
   })
+})
+
+it('keeps a legacy handoff and each new topic distinct across failed takeovers and retry', async () => {
+  const id = main()
+  const legacy = { workspace: 'Outreach', workItem: 'Mail', topic: 'Printing', userMessage: 'Order flyers' }
+  core.close()
+  const db = new Database(join(deps.dataDir, CORE_DB_FILENAME))
+  try {
+    db.prepare('INSERT INTO pending_handoff (conversationId, handoff) VALUES (?, ?)').run(id, JSON.stringify(legacy))
+  } finally {
+    db.close()
+  }
+  core = createCore(deps)
+  expect(JSON.parse(assistant.last.input.handoff!)).toEqual(legacy)
+  assistant.last.fail('not_logged_in')
+  await core.idle()
+  const source = { workspace: 'Admissions', workItem: 'Verify data' }
+  const additions = [
+    { ...source, topic: 'Flight', details: 'Depart on Monday', userMessages: ['Book a flight'] },
+    { ...source, topic: 'Hotel', details: 'Stay two nights', userMessages: ['Reserve a room'] }
+  ] as const
+  for (const { topic, details, userMessages } of additions) {
+    core.sendMessage('item', userMessages[0])
+    expect(toolFailed(await transfer(topic, details))).toBe(false)
+    agent.last.finish()
+    assistant.last.fail('not_logged_in')
+    await core.idle()
+  }
+  core.sendMessage(id, 'Please continue')
+  const { runId, handoff } = assistant.last.input
+  expect(JSON.parse(handoff!).topics).toEqual([legacy, ...additions])
+  assistant.last.fail('session_in_use')
+  await core.idle()
+  core.close()
+  core = createCore(deps)
+  core.retryRun(runId)
+  expect(assistant.last.input.handoff).toBe(handoff)
+  assistant.last.finish()
+  await core.idle()
+  core.sendMessage(id, 'Next question')
+  expect(assistant.last.input.handoff).toBeNull()
 })
 
 it('keeps the first message if only the second turn creates a session and then fails to sign in', async () => {

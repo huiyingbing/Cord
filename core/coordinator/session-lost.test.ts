@@ -61,7 +61,7 @@ async function resume(id: string, engine = codex) {
 it('finishes a failed main restart and immediately picks up the waiting topic', async () => {
   const lost = await resume(main)
   core.sendMessage(other, 'Arrange my travel')
-  expect(toolFailed(await callTool(core, claude.last, 'hand_to_assistant', { topic: 'Flights' }))).toBe(false)
+  expect(toolFailed(await callTool(core, claude.last, 'hand_to_assistant', { topic: 'Flights', details: 'Arrange my travel' }))).toBe(false)
   claude.last.finish()
   await waitFor(() => core.getConversationView(other).runs.at(-1)?.status === 'completed')
   vi.spyOn(codex, 'start').mockImplementationOnce(() => { throw new Error('Cannot start') })
@@ -254,7 +254,7 @@ it('retains the topic of a manually retried turn even after another turn handled
   complete(codex.last, 'old')
   await core.idle()
   core.sendMessage(other, 'Book a ticket')
-  expect(toolFailed(await callTool(core, claude.last, 'hand_to_assistant', { topic: 'Flights' }))).toBe(false)
+  expect(toolFailed(await callTool(core, claude.last, 'hand_to_assistant', { topic: 'Flights', details: 'One ticket for Tuesday' }))).toBe(false)
   claude.last.finish()
   const take = codex.last
   take.emit({ type: 'session', sessionId: 'old' })
@@ -269,6 +269,9 @@ it('retains the topic of a manually retried turn even after another turn handled
   retry.lose()
   await waitFor(() => codex.last !== retry)
   expect(codex.last.input.handoff).toContain('Book a ticket')
+  expect(JSON.parse(codex.last.input.handoff!)).toMatchObject({
+    details: 'One ticket for Tuesday', userMessages: ['Book a ticket']
+  })
   expect(codex.last.input.handoff!.match(/Flights/g)).toHaveLength(1)
   complete(codex.last, 'new')
   await core.idle()
