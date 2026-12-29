@@ -4,7 +4,7 @@ import type { CoreChange } from '../../contracts/core.js'
 import type { EngineEvent } from '../../contracts/engine.js'
 import { createFileChangeWriter } from './file-changes.js'
 
-type OutputEvent = Exclude<EngineEvent, { type: 'turn_end' | 'error' | 'text_delta' }>
+type OutputEvent = Exclude<EngineEvent, { type: 'turn_end' | 'error' | 'session_lost' | 'text_delta' }>
 
 export function runChange({ id, conversationId }: Run): CoreChange {
   return { entity: 'run', id, conversationId }

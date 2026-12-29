@@ -87,6 +87,11 @@ export class FakeRun implements EngineRun {
     this.end()
   }
 
+  lose(): void {
+    this.emit({ type: 'session_lost' })
+    this.end()
+  }
+
   stop(): Promise<void> {
     this.stopRequested = true
     return new Promise((r) => (this.exited = r))

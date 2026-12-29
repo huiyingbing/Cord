@@ -1,3 +1,4 @@
+import { appendFileSync, existsSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 
 const args = process.argv.slice(2)
@@ -10,6 +11,15 @@ if (args[0] === '--version') {
 if (args[0] === 'auth') {
   console.log(JSON.stringify({ loggedIn: true, subscriptionType: 'max' }))
   process.exit(0)
+}
+
+const dir = process.env.FAKE_DIR
+const resume = args.includes('--resume') ? args[args.indexOf('--resume') + 1] : null
+if (dir && resume && existsSync(`${dir}/gone`)) {
+  const error = `No conversation found with session ID: ${resume}`
+  console.error(error)
+  say({ type: 'result', subtype: 'error_during_execution', is_error: true, errors: [error] })
+  process.exit(1)
 }
 
 let mode = args[args.indexOf('--permission-mode') + 1]
@@ -44,6 +54,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   if (m.type === 'control_response') return m.response.request_id === 'ask' ? reply('Done.') : edit()
   if (m.type !== 'user') return
   const said = args.includes('user,project,local') ? JSON.stringify(m.message.content) : ''
+  if (dir && said) appendFileSync(`${dir}/turns.jsonl`, JSON.stringify({ resume, content: m.message.content }) + '\n')
   if (said.includes('[edit three]')) {
     left = 3
     return edit()

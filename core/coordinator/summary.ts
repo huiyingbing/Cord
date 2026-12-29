@@ -45,7 +45,7 @@ export function createAssistantQueue(
     })
     let text = ''
     for await (const event of job.handle.events) {
-      if (current !== job || job.cancelled || event.type === 'error') return
+      if (current !== job || job.cancelled || event.type === 'error' || event.type === 'session_lost') return
       if (event.type === 'approval_request') {
         if ('workspaceId' in job) overview.finish(job)
         await cancel(job)

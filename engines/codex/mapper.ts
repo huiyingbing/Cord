@@ -306,3 +306,7 @@ export function classifyCodexError(error: Json): EngineErrorKind {
 export function classifyCodexRequestError(error: unknown): 'session_in_use' | 'provider_error' {
   return /already has an active writer/i.test(String(error)) ? 'session_in_use' : 'provider_error'
 }
+
+export function codexSessionLost(error: unknown): boolean {
+  return /no rollout found for thread id|session \S+ is archived/i.test(String(error))
+}

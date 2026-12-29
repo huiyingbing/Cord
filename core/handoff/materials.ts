@@ -144,9 +144,10 @@ export function switchHandoff(db: Database.Database, workItemId: string, convers
   return lines.join('\n')
 }
 
-function recentMessages(db: Database.Database, id: string, engine: Run['engine'] | null, fromStart = false) {
-  const seen = engine && !fromStart ? db.prepare<[string, string], { runSeq: number; replySeq: number }>(`
+function recentMessages(db: Database.Database, id: string, engine: Run['engine'] | null) {
+  const seen = engine ? db.prepare<[string, string], { runSeq: number; replySeq: number }>(`
     SELECT r.seq AS runSeq, reply.seq AS replySeq FROM run r JOIN message reply ON reply.runId = r.id
+    JOIN engine_session s ON s.conversationId = r.conversationId AND s.engine = r.engine
     WHERE r.conversationId = ? AND r.engine = ?
       AND (r.status = 'completed' OR (r.hasSession AND coalesce(r.errorKind, '') NOT IN
         ('not_installed', 'not_logged_in', 'session_in_use', 'context_too_long')))
@@ -160,7 +161,7 @@ function recentMessages(db: Database.Database, id: string, engine: Run['engine']
         SELECT 1 FROM run latest WHERE latest.seq = (
           SELECT max(a.seq) FROM run_input i JOIN run a ON a.id = i.runId
           WHERE i.messageId = m.id HAVING min(a.seq) > @runSeq
-        ) AND latest.errorKind IS NOT 'context_too_long'
+        ) AND latest.status <> 'running' AND latest.errorKind IS NOT 'context_too_long'
       ))
       OR (m.author = 'agent' AND m.text <> '' AND r.seq > @runSeq)
       OR (m.author = 'assistant' AND m.seq > @replySeq)
@@ -178,26 +179,29 @@ function recentMessages(db: Database.Database, id: string, engine: Run['engine']
 }
 
 export function assistantHandoff(
-  db: Database.Database, id: string, engine: Run['engine'], topic: string | null, fromStart: boolean
+  db: Database.Database, id: string, engine: Run['engine'], topic: string | null, restartingRunId: string | null = null
 ) {
-  const pending = db.prepare<[string], { id: string; handoff: string }>(`
+  const pending = db.prepare<[string, string | null], { id: string; handoff: string }>(`
     SELECT r.id, r.handoff FROM run_topic t JOIN run r ON r.id = t.sourceId
     WHERE t.runId = t.sourceId AND r.conversationId = ? AND r.status <> 'completed'
-      AND NOT EXISTS (
-        SELECT 1 FROM run_topic u JOIN run take ON take.id = u.runId
-        JOIN run done ON done.conversationId = take.conversationId
-          AND done.engine = take.engine AND done.seq >= take.seq
-        WHERE u.sourceId = t.sourceId AND done.status = 'completed'
+      AND (
+        EXISTS (SELECT 1 FROM run_topic WHERE sourceId = t.sourceId AND runId = ?)
+        OR NOT EXISTS (
+          SELECT 1 FROM run_topic u JOIN run take ON take.id = u.runId
+          JOIN run done ON done.conversationId = take.conversationId
+            AND done.engine = take.engine AND done.seq >= take.seq
+          WHERE u.sourceId = t.sourceId AND done.status = 'completed'
+        )
       )
     ORDER BY r.seq
-  `).all(id)
+  `).all(id, restartingRunId)
   const topics = pending.map(row => {
     const data = JSON.parse(row.handoff)
     const { workspace, workItem, topic, userMessage } = data.topics?.at(-1) ?? data
     return { workspace, workItem, topic, userMessage }
   })
   if (topic) topics.push(JSON.parse(topic))
-  const recent = recentMessages(db, id, engine, fromStart)
+  const recent = recentMessages(db, id, engine)
   const handoff = topics.length || recent.length ? record({
     ...(topics.length > 1 ? { topics } : topics[0]),
     recentConversation: recent.length ? recent : undefined

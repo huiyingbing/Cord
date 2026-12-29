@@ -126,7 +126,8 @@ export const EngineEvent = z.discriminatedUnion('type', [
   z.object({ type: z.literal('usage'), inputTokens: z.number().int().nonnegative(), outputTokens: z.number().int().nonnegative() }),
   z.object({ type: z.literal('rate_limit'), windows: z.array(QuotaWindow) }),
   z.object({ type: z.literal('turn_end'), reason: z.enum(['completed', 'stopped']) }),
-  z.object({ type: z.literal('error'), kind: EngineErrorKind, message: z.string() })
+  z.object({ type: z.literal('error'), kind: EngineErrorKind, message: z.string() }),
+  z.object({ type: z.literal('session_lost') })
 ])
 export type EngineEvent = z.infer<typeof EngineEvent>
 

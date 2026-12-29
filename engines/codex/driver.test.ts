@@ -27,6 +27,7 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
   if (m.id === undefined) return
   appendFileSync(dir + '/log.jsonl', JSON.stringify({ method: m.method, params: m.params }) + '\\n')
   if (existsSync(dir + '/stuck') && readFileSync(dir + '/stuck', 'utf8').split(' ').includes(m.method)) return
+  if (m.method === 'thread/resume' && existsSync(dir + '/gone')) return process.stdout.write(JSON.stringify({ id: m.id, error: { code: -32600, message: readFileSync(dir + '/gone', 'utf8') } }) + '\\n')
   if (m.method === 'config/read' && existsSync(dir + '/slow')) await new Promise((r) => setTimeout(r, 300))
   if (m.method === 'turn/start' && existsSync(dir + '/ask')) {
     const ask = (id, method, params) => process.stdout.write(JSON.stringify({ id, method, params: { threadId: 't1', turnId: 'u1', ...params } }) + '\\n')
@@ -120,6 +121,41 @@ async function turn(approvalMode: string) {
   const policy = start.params.sandboxPolicy as { networkAccess?: boolean }
   return { policy, configReads: sent.filter((m) => m.method === 'config/read').map((m) => m.params) }
 }
+
+describe('resuming a Codex conversation that is gone', () => {
+  const resumed = async (reply: string) => {
+    setup()
+    writeFileSync(join(dir, 'gone'), reply)
+    const events: EngineEvent[] = []
+    for await (const event of driver!.start({ ...input('ask'), sessionId: 'old' }).events) events.push(event)
+    return events
+  }
+
+  it.each([
+    ['deleted', 'no rollout found for thread id 01a2bec8-fb40-7b21-86ce-f32f407c47aa'],
+    ['archived', 'session 01a2bec8-c094-7883-851d-189fd7fb45b0 is archived. Run `codex unarchive 01a2bec8-c094-7883-851d-189fd7fb45b0` to unarchive it first.']
+  ])('reports a conversation that was %s as gone, without starting a turn', async (_, reply) => {
+    expect(await resumed(reply)).toEqual([{ type: 'session_lost' }])
+    expect(sentSoFar().some((m) => m.method === 'thread/start' || m.method === 'turn/start')).toBe(false)
+  })
+
+  it('then starts a new conversation on the same connection', async () => {
+    await resumed('no rollout found for thread id x')
+    rmSync(join(dir, 'log.jsonl'))
+    const events: EngineEvent[] = []
+    for await (const event of driver!.start(input('ask')).events) events.push(event)
+    expect(events[0]).toEqual({ type: 'session', sessionId: 't1' })
+    expect(sentSoFar().filter((m) => m.method.startsWith('thread/')).map((m) => m.method)).toEqual(['thread/start'])
+    expect(starts()).toHaveLength(1)
+  })
+
+  it.each([
+    ['thread 01a2bec9-35e9-7c10-8971-1f900b0dbe53 already has an active writer', 'session_in_use'],
+    ['failed to read thread: thread-store internal error: failed to read session metadata /x.jsonl: rollout at /x.jsonl is empty', 'provider_error']
+  ])('keeps reporting other refusals as errors: %s', async (reply, kind) => {
+    expect(await resumed(reply)).toMatchObject([{ type: 'error', kind }])
+  })
+})
 
 describe('sandbox settings sent with each turn', () => {
   it('"Approve for me" rereads the user\'s Codex settings every turn, so a change applies to the next message', async () => {

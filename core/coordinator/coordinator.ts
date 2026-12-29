@@ -132,8 +132,19 @@ export function createCoordinator(db: Database.Database, deps: CoreDeps, notify:
       for await (const event of current.handle.events) {
         if (active.get(run.conversationId) !== current) return
         if (current.stopping) {
-          if (event.type === 'turn_end' || event.type === 'error') break
+          if (event.type === 'turn_end' || event.type === 'error' || event.type === 'session_lost') break
           if (event.type !== 'file_changes') continue
+        }
+        if (event.type === 'session_lost') {
+          current.mcpToken = null
+          if (current.dispatch.sessionId === null) break
+          const replacement = store.restartSession(current.dispatch)
+          active.delete(run.conversationId)
+          const restarted = launch(replacement, { announced: true, canRetry: current.canRetry })
+          if (replacement.approvalChanged) notify({ entity: 'conversation', id: run.conversationId })
+          if (restarted.status === 'failed') scheduleAssistant()
+          else if (restarted.approvalMode !== run.approvalMode) notify(runChange(restarted))
+          return
         }
         if (event.type === 'turn_end') {
           current.mcpToken = null

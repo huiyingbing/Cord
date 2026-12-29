@@ -110,6 +110,11 @@ export class ClaudeMapper {
         break
       }
       case 'result': {
+        if (!this.stopRequested && m.is_error === true && arr(m.errors).some((e) => SESSION_LOST.test(str(e)))) {
+          this.finished = true
+          out.push({ type: 'session_lost' })
+          break
+        }
         const usage = obj(m.usage)
         const input = Number(usage.input_tokens ?? 0) + Number(usage.cache_read_input_tokens ?? 0) + Number(usage.cache_creation_input_tokens ?? 0)
         const output = Number(usage.output_tokens ?? 0)
@@ -138,10 +143,13 @@ export class ClaudeMapper {
     this.finished = true
     const rest = this.unsettled()
     if (this.stopRequested || this.answered) return [...rest, { type: 'turn_end', reason: this.stopRequested ? 'stopped' : 'completed' }]
+    if (SESSION_LOST.test(stderr)) return [...rest, { type: 'session_lost' }]
     const kind = classifyClaudeError(stderr, null)
     return [...rest, { type: 'error', kind: kind === 'provider_error' && !stderr ? 'crashed' : kind, message: stderr.slice(-500) }]
   }
 }
+
+const SESSION_LOST = /no conversation found with session id/i
 
 function arr(v: unknown): unknown[] {
   return Array.isArray(v) ? v : []

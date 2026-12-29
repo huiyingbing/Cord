@@ -13,7 +13,7 @@ import { markAsks } from '../shared/asks.js'
 import type { EngineDriver, EngineStatus, LoginSession } from '../types.js'
 import { CodexConnection, NoReply } from './connection.js'
 import { isBackgroundRun } from '../shared/run-kind.js'
-import { CODEX_APPROVAL_METHODS, isApprovalElicitation, classifyCodexRequestError, CodexMapper, codexApprovalResult, quotaFromCodex } from './mapper.js'
+import { CODEX_APPROVAL_METHODS, isApprovalElicitation, classifyCodexRequestError, codexSessionLost, CodexMapper, codexApprovalResult, quotaFromCodex } from './mapper.js'
 
 type Json = Record<string, unknown>
 
@@ -185,11 +185,12 @@ export function createCodexDriver(options: CodexDriverOptions): EngineDriver {
         events.end()
       }
     }
-    const fail = (kind: Extract<EngineEvent, { type: 'error' }>['kind'], message: string) => {
+    const quit = (event: EngineEvent) => {
       for (const c of cleanups.splice(0)) c()
-      events.push(stopRequested ? { type: 'turn_end', reason: 'stopped' } : { type: 'error', kind, message })
+      events.push(stopRequested ? { type: 'turn_end', reason: 'stopped' } : event)
       events.end()
     }
+    const fail = (kind: Extract<EngineEvent, { type: 'error' }>['kind'], message: string) => quit({ type: 'error', kind, message })
 
     const run = async () => {
       try {
@@ -234,6 +235,7 @@ export function createCodexDriver(options: CodexDriverOptions): EngineDriver {
           threadId = String((r.thread as Json).id)
         }
       } catch (error) {
+        if (input.sessionId && codexSessionLost(error)) return quit({ type: 'session_lost' })
         return fail(classifyCodexRequestError(error), String(error))
       }
       loaded.set(threadId, token)

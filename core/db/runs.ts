@@ -51,7 +51,10 @@ export function createRunStore(db: Database.Database, deps: CoreDeps) {
       AND (hasSession OR status = 'completed' OR errorKind = 'context_too_long')
     ORDER BY seq DESC LIMIT 1
   `)
-  const insertTopic = db.prepare('INSERT INTO run_topic (runId, sourceId) VALUES (?, ?)')
+  const forgetSession = db.prepare('DELETE FROM engine_session WHERE conversationId = ? AND engine = ?')
+  const insertTopic = db.prepare(`
+    INSERT INTO run_topic (runId, sourceId) VALUES (?, ?) ON CONFLICT(sourceId, runId) DO NOTHING
+  `)
   const insertInput = db.prepare('INSERT INTO run_input (runId, position, messageId) VALUES (?, ?, ?)')
   const readInputs = db.prepare<[string], Input>(`
     SELECT m.id, m.text, m.files, m.refs FROM run_input i JOIN message m ON m.id = i.messageId
@@ -62,6 +65,14 @@ export function createRunStore(db: Database.Database, deps: CoreDeps) {
     return db.prepare<[string], Input>(`
       SELECT id, text, files, refs FROM message WHERE conversationId = ? AND delivery = 'queued' ORDER BY seq
     `).all(conversationId)
+  }
+
+  function approvalFor(conversation: Conversation, engine: Run['engine']) {
+    const sameEngine = engine === conversation.config.engine
+    const approvalMode = currentApprovalMode(db, deps, engine, sameEngine ? conversation.config.approvalMode : undefined)
+    const approvalChanged = sameEngine && approvalMode !== conversation.config.approvalMode
+    if (approvalChanged) saveConversationMode(db, conversation, approvalMode)
+    return { approvalMode, approvalChanged }
   }
 
   function createRun(
@@ -82,14 +93,14 @@ export function createRunStore(db: Database.Database, deps: CoreDeps) {
       const switched = last && last.engine !== engine
       const restart = engine === 'claude_code' && lastClaude.get(conversationId)?.errorKind === 'context_too_long'
       if (restart || (workItemId !== null && switched)) {
-        db.prepare('DELETE FROM engine_session WHERE conversationId = ? AND engine = ?').run(conversationId, engine)
+        forgetSession.run(conversationId, engine)
         session = undefined
       }
       const missed = last && last.status !== 'completed'
         && (!last.hasSession || last.errorKind === 'not_installed' || last.errorKind === 'not_logged_in' || last.errorKind === 'session_in_use')
       if (workItemId === null) {
         if (switched || missed || restart) {
-          const context = assistantHandoff(db, conversationId, engine, handoff, restart)
+          const context = assistantHandoff(db, conversationId, engine, handoff)
           handoff = context.handoff
           sourceIds = context.sourceIds
         }
@@ -99,10 +110,7 @@ export function createRunStore(db: Database.Database, deps: CoreDeps) {
         handoff ??= switchHandoff(db, workItemId, conversationId)
       }
     }
-    const sameEngine = engine === conversation.config.engine
-    const approvalMode = currentApprovalMode(db, deps, engine, sameEngine ? conversation.config.approvalMode : undefined)
-    const approvalChanged = sameEngine && approvalMode !== conversation.config.approvalMode
-    if (approvalChanged) saveConversationMode(db, conversation, approvalMode)
+    const { approvalMode, approvalChanged } = approvalFor(conversation, engine)
     if (queued.length) {
       db.prepare("UPDATE message SET delivery = 'sent' WHERE conversationId = ? AND delivery = 'queued'")
         .run(conversationId)
@@ -134,6 +142,23 @@ export function createRunStore(db: Database.Database, deps: CoreDeps) {
       sentIds: queued.map(m => m.id)
     }
   }
+
+  const restartSession = db.transaction((dispatch: Dispatch): Dispatch => {
+    const { run, workItemId } = dispatch
+    const { id, conversationId, engine } = run
+    forgetSession.run(conversationId, engine)
+    let handoff: string | null
+    if (workItemId === null) {
+      const context = assistantHandoff(db, conversationId, engine, null, id)
+      handoff = context.handoff
+      for (const source of context.sourceIds) insertTopic.run(id, source)
+    } else {
+      handoff = switchHandoff(db, workItemId, conversationId)
+    }
+    const { approvalMode, approvalChanged } = approvalFor(getConversation(db, conversationId), engine)
+    db.prepare('UPDATE run SET hasSession = 0, handoff = ?, approvalMode = ? WHERE id = ?').run(handoff, approvalMode, id)
+    return { ...dispatch, run: { ...run, approvalMode }, sessionId: null, handoff, approvalChanged }
+  })
 
   const enter = db.transaction((workItemId: string) => {
     const changes: CoreChange[] = []
@@ -349,6 +374,7 @@ export function createRunStore(db: Database.Database, deps: CoreDeps) {
     send: send.immediate,
     dispatchQueued: db.transaction(dispatchQueued).immediate,
     retry: retry.immediate,
+    restartSession: restartSession.immediate,
     finish: finish.immediate,
     stopping: stopping.immediate,
     recover: recover.immediate,

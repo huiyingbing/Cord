@@ -235,6 +235,28 @@ describe('replaying Claude Code 2.1.347', () => {
   })
 })
 
+describe('resuming a Claude Code conversation that is gone', () => {
+  it('a recorded resume of a deleted conversation reports only that it is gone', () => {
+    expect(replay('session-lost.jsonl')).toEqual([{ type: 'session_lost' }])
+  })
+
+  it('still recognizes it when Claude Code says so only as it exits', () => {
+    expect(new ClaudeMapper().exited('No conversation found with session ID: 11111111-2222-4333-8444-555555555555\n')).toEqual([{ type: 'session_lost' }])
+  })
+
+  it('counts as stopped if the user had already clicked Stop', () => {
+    const m = new ClaudeMapper()
+    m.stopRequested = true
+    expect(fixture('session-lost.jsonl').flatMap((line) => m.handle(line)).some((e) => e.type === 'session_lost')).toBe(false)
+    expect(m.exited('No conversation found with session ID: x')).toEqual([{ type: 'turn_end', reason: 'stopped' }])
+  })
+
+  it('a reply that merely quotes the message ends normally', () => {
+    const said = { type: 'result', subtype: 'success', is_error: false, result: 'It printed: No conversation found with session ID: x', usage: {} }
+    expect(new ClaudeMapper().handle(said).at(-1)).toEqual({ type: 'turn_end', reason: 'completed' })
+  })
+})
+
 describe('Claude Code launch arguments', () => {
   it("follows the user's own setup, with plugins, skills, hooks, MCP servers and the default tools", () => {
     const args = claudeArgs({ ...base, folders: ['/a'], mcp: { url: 'http://127.0.0.1:5/mcp', token: 'tok' } }, 's1', false)
