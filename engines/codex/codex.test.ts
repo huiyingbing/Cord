@@ -265,17 +265,17 @@ describe('Codex settings', () => {
       model: 'm', effort: null, folders: ['/a'], allowedTools: ['web_search'], approvalMode: 'ask', mcp: { url: 'http://127.0.0.1:5/mcp', token: 't' }
     }
     expect(codexDeveloperInstructions(input, {}).developerInstructions).toMatch(/^Rules\n[^<]*apply_patch/)
-    expect(codexPrompt(input)).not.toMatch(/Rules|apply_patch/)
-    expect(codexPrompt({ ...input, rulesUpdated: true })).toMatch(/<cord_rules>\n.*\nRules\n[^<]*apply_patch/)
+    expect(codexPrompt(input, {})).not.toMatch(/Rules|apply_patch/)
+    expect(codexPrompt({ ...input, rulesUpdated: true }, {})).toMatch(/<cord_rules>\n.*\nRules\n[^<]*apply_patch/)
     const background = { ...input, cordRules: '', folders: [], allowedTools: [], mcp: null }
     expect(codexDeveloperInstructions(background, { developer_instructions: 'Mine' })).toEqual({})
-    expect(codexPrompt(background)).not.toContain('apply_patch')
+    for (const config of [{}, undefined]) expect(codexPrompt(background, config)).not.toContain('apply_patch')
   })
 
   it("keeps the user's own developer instructions in front of Cord's rules", () => {
     const input = { cordRules: 'Rules', folders: ['/a'], mcp: null } as unknown as EngineInput
     expect(codexDeveloperInstructions(input, { developer_instructions: 'Mine' }).developerInstructions).toMatch(/^Mine\n\nRules\n/)
-    for (const config of [undefined, null, { developer_instructions: null }, { developer_instructions: ' ' }]) {
+    for (const config of [{}, { developer_instructions: null }, { developer_instructions: ' ' }]) {
       expect(codexDeveloperInstructions(input, config).developerInstructions).toMatch(/^Rules\n/)
     }
   })

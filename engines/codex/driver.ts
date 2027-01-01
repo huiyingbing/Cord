@@ -60,13 +60,13 @@ function codexRules(input: EngineInput): string {
 }
 
 export function codexDeveloperInstructions(input: EngineInput, config: unknown): { developerInstructions?: string } {
-  if (isBackgroundRun(input)) return {}
-  const own = ((config ?? {}) as Json).developer_instructions
+  if (isBackgroundRun(input) || !config) return {}
+  const own = (config as Json).developer_instructions
   return { developerInstructions: [own, codexRules(input)].filter((t) => typeof t === 'string' && t.trim()).join('\n\n') }
 }
 
-export function codexPrompt(input: EngineInput): string {
-  return composePrompt({ ...input, cordRules: codexRules(input) })
+export function codexPrompt(input: EngineInput, config: unknown): string {
+  return composePrompt({ ...input, cordRules: codexRules(input), rulesUpdated: input.rulesUpdated || (!isBackgroundRun(input) && !config) })
 }
 
 export function codexThreadConfig(input: Pick<EngineInput, 'allowedTools' | 'mcp' | 'folders'>): Json {
@@ -224,11 +224,13 @@ export function createCodexDriver(options: CodexDriverOptions): EngineDriver {
 
       const cwd = input.folders[0] ?? emptyDir
       mkdirSync(cwd, { recursive: true })
-      const config = await conn.request('config/read', {}).then((r) => r.config, (error: Error) => (error instanceof NoReply ? error : undefined))
+      const read = (params: Json) => using.request('config/read', params).then((r) => r.config, (error: Error) => (error instanceof NoReply ? error : undefined))
+      const [config, folderConfig] = await Promise.all([read({}), isBackgroundRun(input) ? undefined : read({ cwd })])
       if (config instanceof NoReply) return hung(config)
+      if (folderConfig instanceof NoReply) return hung(folderConfig)
       if (stopRequested) return fail('crashed', 'stopped before start')
       const own = codexWorkspaceWrite(config)
-      const rules = codexDeveloperInstructions(input, config)
+      const rules = codexDeveloperInstructions(input, folderConfig)
       const { thread } = codexTurnSettings(mode, input.folders, own)
       const threadConfig = codexThreadConfig(input)
       const background = isBackgroundRun(input)
@@ -311,7 +313,7 @@ export function createCodexDriver(options: CodexDriverOptions): EngineDriver {
       try {
         const r = await conn.request('turn/start', {
           threadId,
-          input: [{ type: 'text', text: codexPrompt(input), text_elements: [] }],
+          input: [{ type: 'text', text: codexPrompt(input, folderConfig), text_elements: [] }],
           model: input.model,
           ...(effort ? { effort } : {}),
           cwd,

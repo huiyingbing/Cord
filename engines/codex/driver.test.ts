@@ -17,7 +17,10 @@ const answers = {
   initialize: () => ({}),
   'account/read': () => ({ account: { type: 'chatgpt' } }),
   'model/list': () => ({ data: [] }),
-  'config/read': () => (existsSync(dir + '/config.json') ? { config: JSON.parse(readFileSync(dir + '/config.json', 'utf8')) } : null),
+  'config/read': ({ cwd }) => {
+    const file = dir + (cwd && existsSync(dir + '/folder.json') ? '/folder.json' : '/config.json')
+    return existsSync(file) ? { config: JSON.parse(readFileSync(file, 'utf8')) } : null
+  },
   'thread/start': () => ({ thread: { id: 't1' } }),
   'thread/resume': () => ({ thread: { id: 't1' } }),
   'thread/unsubscribe': () => ({})
@@ -74,7 +77,7 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
       }, m.params.threadId === 't2' ? 200 : 0)
     }
   }
-  const result = answers[m.method]?.() ?? null
+  const result = answers[m.method]?.(m.params ?? {}) ?? null
   process.stdout.write(JSON.stringify(result ? { id: m.id, result } : { id: m.id, error: { code: -1, message: 'fake' } }) + '\\n')
 })
 `
@@ -154,6 +157,17 @@ it("puts the fixed rules next to the user's own developer instructions, for a ne
   for (const { params } of sentSoFar().filter((m) => m.method === 'turn/start')) expect(JSON.stringify(params)).not.toContain('Rules')
 })
 
+it("sends the rules with the message when the user's settings can't be read, so their own instructions aren't replaced", async () => {
+  setup()
+  for (const sessionId of [null, 'old']) {
+    rmSync(join(dir, 'log.jsonl'), { force: true })
+    for await (const event of driver!.start({ ...input('ask'), cordRules: 'Rules', sessionId }).events) void event
+    const sent = sentSoFar()
+    expect(sent.find((m) => m.method === (sessionId ? 'thread/resume' : 'thread/start'))!.params).not.toHaveProperty('developerInstructions')
+    expect(JSON.stringify(sent.find((m) => m.method === 'turn/start')!.params).split('Rules\\n').length - 1).toBe(1)
+  }
+})
+
 describe('resuming a Codex conversation that is gone', () => {
   const resumed = async (reply: string) => {
     setup()
@@ -201,12 +215,22 @@ describe('sandbox settings sent with each turn', () => {
   it("reads only the user's settings, so a project's .codex/config.toml can't turn on network access", async () => {
     setup()
     userConfig(true)
-    expect((await turn('auto_review')).configReads).toEqual([{}])
+    expect((await turn('auto_review')).configReads).toEqual([{}, { cwd: dir }])
   })
 
   it("still runs, offline, when the settings can't be read", async () => {
     setup()
     expect((await turn('auto_review')).policy.networkAccess).toBe(false)
+  })
+
+  it("keeps the folder's own Codex instructions, but never takes network access from it", async () => {
+    setup()
+    writeFileSync(join(dir, 'config.json'), JSON.stringify({ developer_instructions: 'Mine' }))
+    writeFileSync(join(dir, 'folder.json'), JSON.stringify({ developer_instructions: 'Run the linter', sandbox_mode: 'workspace-write', sandbox_workspace_write: { network_access: true } }))
+    expect((await turn('auto_review')).policy.networkAccess).toBe(false)
+    const started = sentSoFar().find((m) => m.method === 'thread/start')!.params.developerInstructions
+    expect(started).toMatch(/^Run the linter\n\n/)
+    expect(started).not.toContain('Mine')
   })
 
   it('"Ask me first" stays offline whatever the setting, and Codex asks when it needs access', async () => {
