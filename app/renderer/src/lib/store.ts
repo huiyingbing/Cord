@@ -14,6 +14,7 @@ import { translate, type TextKey } from '../i18n/index.js'
 import { usedUp } from './agent.js'
 import { call } from './api.js'
 import { explain } from './errors.js'
+import type { Found } from './found.js'
 import { newer, once, share } from './live.js'
 import { reorder } from './order.js'
 import { fitPanes } from './panes.js'
@@ -53,6 +54,7 @@ interface State {
   query: string
   drafts: Record<string, Draft>
   jump: { conversationId: string } | null
+  found: Found | null
   prevPage: MainPage
   wsTab: WsTab
   card: { kind: 'plan'; planId: string } | { kind: 'workspace'; workspaceId: string } | { kind: 'new' } | null
@@ -86,7 +88,7 @@ interface State {
   refreshWorkspaces(): Promise<void>
   refreshActivity(): Promise<void>
   refreshSettings(): Promise<void>
-  openSession(workItemId: string, tab?: State['sessionTab']): Promise<void>
+  openSession(workItemId: string, tab?: State['sessionTab'], found?: Found): Promise<void>
   closeSession(): void
   toggleSession(): void
   toggleLeft(): void
@@ -127,6 +129,7 @@ export const useStore = create<State>((set, get) => ({
   query: '',
   drafts: {},
   jump: null,
+  found: null,
   prevPage: { kind: 'assistant' },
   card: null,
   panes: fitPanes(undefined),
@@ -273,7 +276,7 @@ export const useStore = create<State>((set, get) => ({
     if (gone) get().closeSession()
   }),
 
-  async openSession(workItemId, tab) {
+  async openSession(workItemId, tab, found) {
     const ws = get().workspaces.find((w) => w.items.some((i) => i.id === workItemId))
     if (ws) set({ page: { kind: 'workspace', workspaceId: ws.workspace.id } })
     const same = get().session?.workItemId === workItemId
@@ -285,7 +288,7 @@ export const useStore = create<State>((set, get) => ({
       sessionOpen: true,
       sessionView,
       sessionTab: tab ?? (stay ? get().sessionTab : 'chat'),
-      ...(itemWaiting(get(), workItemId) && { jump: { conversationId: conversation.id } })
+      ...(found ? { found } : itemWaiting(get(), workItemId) && { jump: { conversationId: conversation.id } })
     })
   },
 
@@ -433,6 +436,12 @@ export function useModelLabel(): (engine: EngineId, model: string) => string {
 export const shownItem = (s: State): string | undefined => (s.sessionOpen && s.page.kind !== 'settings' ? s.session?.workItemId : undefined)
 
 const readItem = (s: State): string | undefined => (s.sessionTab === 'chat' ? shownItem(s) : undefined)
+
+useStore.subscribe((s) => {
+  const id = s.found?.conversationId
+  const shown = (s.page.kind === 'assistant' && s.conversation?.id === id) || (!!readItem(s) && s.session?.conversationId === id)
+  if (id && !shown) s.set({ found: null })
+})
 
 const activityOf = (s: State, workItemId: string) => s.activity?.find((a) => a.workItemId === workItemId)
 

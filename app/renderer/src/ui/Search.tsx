@@ -6,6 +6,7 @@ import { stripMarks } from '../../../shared/markdown.js'
 import { call } from '../lib/api.js'
 import { dateLabel, whenLabel } from '../lib/dates.js'
 import { explain } from '../lib/errors.js'
+import { wordsOf } from '../lib/found.js'
 import { KEYS } from '../lib/keys.js'
 import { actorName } from '../lib/labels.js'
 import { once } from '../lib/live.js'
@@ -92,9 +93,10 @@ export function SearchPage() {
       }
     if (h.author !== 'user') base.title = stripMarks(h.title)
     const who = actorName(t, h.author === 'user' || h.workItemId ? h.author : 'assistant')
-    if (h.workItemId === null) return { ...base, type: 'search.kind.main', sub: who, go: () => s().set({ page: { kind: 'assistant' } }) }
+    const found = { conversationId: h.conversationId, messageId: h.id, words: wordsOf(result?.query ?? '') }
+    if (h.workItemId === null) return { ...base, type: 'search.kind.main', sub: who, go: () => s().set({ page: { kind: 'assistant' }, found }) }
     const id = h.workItemId
-    return { ...base, type: 'search.kind.message', sub: `${h.workItemTitle} · ${who}`, go: () => s().openSession(id, 'chat') }
+    return { ...base, type: 'search.kind.message', sub: `${h.workItemTitle} · ${who}`, go: () => s().openSession(id, 'chat', found) }
   }
 
   const recent: SearchHit[] = [

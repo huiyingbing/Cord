@@ -242,3 +242,146 @@ describe('where the message list rests', () => {
     expect(el.scrollTop).toBe(end(el))
   })
 })
+
+function search(el: List, word: { at: number; height?: number }) {
+  const stick = createStick()
+  const spot = { rect: () => ({ top: 48 + word.at - el.scrollTop, height: word.height ?? 20 }), show: () => void shown++ }
+  let shown = 0
+  const draw = ({ go = false, asked = false, gone = false } = {}) => {
+    const from = el.scrollTop
+    stick.drawn(el, el.cards.length > 0, asked, gone ? null : spot, go)
+    if (el.scrollTop !== from) stick.scrolled(el)
+  }
+  draw({ go: true })
+  return { draw, stick, shown: () => shown, at: () => word.at - el.scrollTop, scroll: (y: number) => ((el.scrollTop = y), stick.scrolled(el)) }
+}
+const MIDDLE = (600 - 20) / 2
+
+describe('opening a conversation from a search result', () => {
+  it('puts the searched word in the middle of the list', () => {
+    expect(search(list(9000, [], 0), { at: 4000 }).at()).toBe(MIDDLE)
+  })
+
+  it('stays within the list near its start and end', () => {
+    const first = list(9000, [], 0)
+    expect(search(first, { at: 100 }).at()).toBe(100)
+    expect(first.scrollTop).toBe(0)
+    const last = list(9000, [], 0)
+    search(last, { at: 8900 })
+    expect(last.scrollTop).toBe(end(last))
+  })
+
+  it("doesn't move when new messages arrive, even if it opened at the very end", () => {
+    for (const at of [4000, 8900]) {
+      const el = list(9000, [], 0)
+      const { draw } = search(el, { at })
+      const { scrollTop } = el
+      el.before += 2000
+      draw()
+      expect(el.scrollTop).toBe(scrollTop)
+    }
+  })
+
+  it('keeps the word in place while older messages load above it', () => {
+    const el = list(9000, [], 0)
+    const word = { at: 4000 }
+    const s = search(el, word)
+    el.before += 3000
+    word.at += 3000
+    s.draw()
+    expect(s.at()).toBe(MIDDLE)
+  })
+
+  it('keeps the word visible when the input box grows', () => {
+    const el = list(9000, [], 0)
+    const s = search(el, { at: 8900 })
+    expect(s.at()).toBe(500)
+    el.clientHeight = 400
+    s.stick.rest(el)
+    expect(s.at()).toBe(380)
+  })
+
+  it("doesn't put the word back after the user opens a changed file above it", () => {
+    for (const diff of [240, 900]) {
+      const el = list(9000, [], 0)
+      const word = { at: 4000 }
+      const s = search(el, word)
+      const { scrollTop } = el
+      el.before += diff
+      word.at += diff
+      s.stick.scrolled(el)
+      el.before += 500
+      s.draw()
+      expect(el.scrollTop).toBe(scrollTop)
+    }
+  })
+
+  it('slides a wide table back to the word when the pane changes width, but not otherwise', () => {
+    const el = list(9000, [], 0)
+    const s = search(el, { at: 4000 })
+    const before = s.shown()
+    expect(before).toBeGreaterThan(0)
+    s.draw()
+    s.stick.rest(el)
+    expect(s.shown()).toBe(before)
+    el.clientWidth = 380
+    s.stick.rest(el)
+    expect(s.shown()).toBe(before + 1)
+  })
+
+  it('shows the searched word first when an approval is waiting; the sidebar row still goes to the card', () => {
+    const el = list(9000, [160], 900)
+    const s = search(el, { at: 4000 })
+    expect(s.at()).toBe(MIDDLE)
+    s.draw()
+    expect(s.at()).toBe(MIDDLE)
+    s.draw({ asked: true })
+    expect(cardAt(el)).toBe(16)
+    s.draw()
+    expect(cardAt(el)).toBe(16)
+  })
+
+  it('leaves the list where the user scrolls, and returns when the result is clicked again', () => {
+    const el = list(9000, [], 0)
+    const s = search(el, { at: 4000 })
+    s.scroll(1000)
+    s.draw()
+    expect(el.scrollTop).toBe(1000)
+    s.draw({ go: true })
+    expect(s.at()).toBe(MIDDLE)
+    s.scroll(end(el))
+    el.before += 500
+    s.draw()
+    expect(el.scrollTop).toBe(end(el))
+  })
+
+  it('starts a message taller than the list from its top when the word itself is not shown', () => {
+    expect(search(list(9000, [], 0), { at: 4000, height: 1500 }).at()).toBe(16)
+  })
+
+  it('opens at the latest message when the searched one is no longer there', () => {
+    const el = list(9000, [], 0)
+    const stick = createStick()
+    stick.drawn(el, false, false, null, true)
+    expect(el.scrollTop).toBe(end(el))
+  })
+
+  it('stays put if the searched message goes away, and sending a message jumps to the latest', () => {
+    const el = list(9000, [], 0)
+    const s = search(el, { at: 4000 })
+    const { scrollTop } = el
+    s.draw({ gone: true })
+    expect(el.scrollTop).toBe(scrollTop)
+    s.stick.toEnd()
+    s.draw({ gone: true })
+    expect(el.scrollTop).toBe(end(el))
+  })
+
+  it('goes to the word again when the list is drawn anew', () => {
+    const el = list(9000, [], 0)
+    const s = search(el, { at: 4000 })
+    s.stick.open()
+    s.draw()
+    expect(s.at()).toBe(MIDDLE)
+  })
+})

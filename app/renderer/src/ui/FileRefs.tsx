@@ -74,7 +74,7 @@ export function UserText({ message, children }: { message: UserMessage; children
   }
   return (
     <>
-      <div className="bubble">
+      <div className="bubble" data-message={message.id}>
         {splitRefs(text, refs).map((part, i) => {
           if (!part.ref) return part.text
           const { ref, name } = part

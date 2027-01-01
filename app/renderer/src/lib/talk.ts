@@ -26,9 +26,9 @@ interface Sending {
   id?: string
 }
 
-function useShown(conversationId: string | undefined, total: number): number {
+function useShown(conversationId: string | undefined, total: number, least: number): number {
   const [state, setState] = useState({ conversationId, shown: FIRST })
-  const shown = state.conversationId === conversationId ? state.shown : FIRST
+  const shown = Math.max(state.conversationId === conversationId ? state.shown : FIRST, least)
   useEffect(() => {
     if (!conversationId || shown === Infinity) return
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -45,8 +45,11 @@ function useShown(conversationId: string | undefined, total: number): number {
 
 export function useTalk(view: ConversationView | null) {
   const conversationId = view?.conversation.id
-  const list = useStick(conversationId, !!view?.pendingApprovals.length)
-  const shown = useShown(conversationId, view?.messages.length ?? 0)
+  const found = useStore((s) => (s.found?.conversationId === conversationId ? s.found : null))
+  const list = useStick(conversationId, !!view?.pendingApprovals.length, found)
+  const total = view?.messages.length ?? 0
+  const at = found && view ? view.messages.findIndex((m) => m.id === found.messageId) : -1
+  const shown = useShown(conversationId, total, at < 0 ? 0 : total - at + FIRST)
   const [error, setError] = useState<string | null>(null)
   const [late, setLate] = useState<Sending[]>([])
   const count = useRef(0)
@@ -65,6 +68,7 @@ export function useTalk(view: ConversationView | null) {
   const send: Send = async (text, refs = []) => {
     const mine = { key: ++count.current, conversationId: conversationId!, text, refs }
     list.toEnd()
+    if (found) useStore.getState().set({ found: null })
     const timer = setTimeout(() => setLate((all) => [...all, mine]), LATE)
     const ok = await act(async () => {
       const { id } = await call('message.send', { conversationId: mine.conversationId, text, refs })

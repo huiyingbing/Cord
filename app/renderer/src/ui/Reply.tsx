@@ -41,7 +41,7 @@ export const Reply = memo(function Reply({ text, stage, conversationId, from, fo
   }), [conversationId, from, folder, hide])
   return (
     <>
-      <div className={`${className} md`}>
+      <div className={`${className} md`} data-message={from}>
         <Blocks nodes={nodes} acts={acts} />
       </div>
       {failed && (

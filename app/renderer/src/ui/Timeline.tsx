@@ -22,14 +22,18 @@ import { Steps } from './Steps.js'
 
 export type Variant = 'main' | 'session'
 
-export function AssistantText({ text, loading, reply, copy, children }: { text?: string; loading?: boolean; reply?: React.ReactNode; copy?: React.ReactNode; children?: React.ReactNode }) {
+export function AssistantText({ id, text, loading, reply, copy, children }: { id?: string; text?: string; loading?: boolean; reply?: React.ReactNode; copy?: React.ReactNode; children?: React.ReactNode }) {
   const t = useT()
   return (
     <div className="msg-a">
       <img src={markUrl} alt="" />
       <div className="body">
         <div className="who">{t('left.assistant')}</div>
-        {text && <div className={`text ${loading ? 'loading' : ''}`}>{text}</div>}
+        {text && (
+          <div className={`text ${loading ? 'loading' : ''}`} data-message={id}>
+            {text}
+          </div>
+        )}
         {reply}
         {children}
         {copy}
@@ -38,7 +42,7 @@ export function AssistantText({ text, loading, reply, copy, children }: { text?:
   )
 }
 
-function SessionAssistant({ text }: { text: string }) {
+function SessionAssistant({ id, text }: { id: string; text: string }) {
   const t = useT()
   return (
     <div className="s-msg">
@@ -48,7 +52,9 @@ function SessionAssistant({ text }: { text: string }) {
           {t('left.assistant')}
           <span className="role">{t('session.secretary')}</span>
         </div>
-        <div className="text">{text}</div>
+        <div className="text" data-message={id}>
+          {text}
+        </div>
       </div>
     </div>
   )
@@ -182,7 +188,9 @@ function UserRow({ message: m, variant }: { message: UserMessage; variant: Varia
     </div>
   ) : (
     <div className="msg-u">
-      <div className="bubble">{m.text}</div>
+      <div className="bubble" data-message={m.id}>
+        {m.text}
+      </div>
     </div>
   )
 }
@@ -222,7 +230,7 @@ const MessageRow = memo(function MessageRow({ message: m, run, isLatest, reminde
   if (m.author === 'assistant')
     return (
       <>
-        {session ? <SessionAssistant text={m.text} /> : <AssistantText text={m.text} />}
+        {session ? <SessionAssistant id={m.id} text={m.text} /> : <AssistantText id={m.id} text={m.text} />}
         {reminder && <ReminderButton reminder={reminder} act={act} />}
         {m.signedOut && <SignInButton engine={m.signedOut} since={m.createdAt} />}
       </>

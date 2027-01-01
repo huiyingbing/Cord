@@ -39,6 +39,9 @@ function reply(text) {
   say({ type: 'system', subtype: 'session_state_changed', state: 'idle' })
 }
 
+const part = (name) => Array.from({ length: 25 }, (_, i) => `- ${name} note ${i + 1}: parking, catering and equipment are fine`).join('\n')
+const report = `## Riverside\n\n${part('Riverside')}\n\n## Terms\n\nThe **refund** is paid within 30 days.\n\n## Hilltop\n\n${part('Hilltop')}`
+
 createInterface({ input: process.stdin }).on('line', (line) => {
   const m = JSON.parse(line)
   if (m.type === 'control_request') {
@@ -59,6 +62,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     left = 3
     return edit()
   }
+  if (said.includes('[report]')) return reply(report)
   if (!said.includes('[ask]')) return reply('OK')
   say({ type: 'control_request', request_id: 'ask', request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'echo 1' }, tool_use_id: 't' } })
 })

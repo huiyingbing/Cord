@@ -184,6 +184,7 @@ describe('collapsing and opening the side panes', () => {
       workspaces: [workspace()],
       page: { kind: 'workspace', workspaceId: 'w1' },
       jump: null,
+      found: null,
       session: null,
       sessionView: null,
       sessionOpen: true,
@@ -412,6 +413,43 @@ describe('collapsing and opening the side panes', () => {
     useStore.setState({ view: view('m1', ['q'], 'agent', 'running') })
     openMain()
     expect(s().jump).toEqual({ conversationId: 'c1' })
+  })
+
+  it('a search result opens its conversation at that message, even when an approval is waiting there', async () => {
+    await now(activity(1, true))
+    const found = { conversationId: 'c1', messageId: 'm0', words: ['deposit'] }
+    s().set({ page: { kind: 'search' } })
+    await s().openSession('venue', 'chat', found)
+    expect(s()).toMatchObject({ found, jump: null, sessionTab: 'chat', page: { kind: 'workspace', workspaceId: 'w1' } })
+    await s().openSession('venue')
+    expect(s().jump).toEqual({ conversationId: 'c1' })
+    expect(s().found).toBe(found)
+  })
+
+  it('forgets the searched words once that conversation is off screen', async () => {
+    const found = { conversationId: 'c1', messageId: 'm0', words: ['deposit'] }
+    const leave: [string, () => void][] = [
+      ['another tab', () => s().set({ sessionTab: 'outputs' })],
+      ['the pane collapsed', () => s().toggleSession()],
+      ['Settings', () => s().openSettings('profile')],
+      ['the work item closed', () => s().closeSession()],
+      ['another work item', () => s().set({ session: { workItemId: 'menu', conversationId: 'c2' } })]
+    ]
+    for (const [where, go] of leave) {
+      useStore.setState({ session: null, sessionOpen: true, page: { kind: 'search' } })
+      await s().openSession('venue', 'chat', found)
+      s().set({ page: { kind: 'search' } })
+      s().set({ page: { kind: 'assistant' } })
+      expect(s().found, where).toBe(found)
+      go()
+      expect(s().found, where).toBeNull()
+    }
+    useStore.setState({ session: null, conversation: { id: 'main' } as never, page: { kind: 'search' } })
+    const inMain = { ...found, conversationId: 'main' }
+    s().set({ page: { kind: 'assistant' }, found: inMain })
+    expect(s().found).toBe(inMain)
+    s().set({ page: { kind: 'search' } })
+    expect(s().found).toBeNull()
   })
 
   it('with the sidebar collapsed, the button shows a dot for a waiting approval unless that conversation is on screen', async () => {
