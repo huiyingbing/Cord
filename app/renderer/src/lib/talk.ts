@@ -6,6 +6,7 @@ import { useStick } from './stick.js'
 import { say, useStore } from './store.js'
 
 export type Act = (action: () => Promise<unknown>) => Promise<boolean>
+export type Send = (text: string, refs?: FileRef[]) => Promise<boolean>
 
 const LATE = 200
 
@@ -61,7 +62,7 @@ export function useTalk(view: ConversationView | null) {
     }
   }, [])
 
-  async function send(text: string, refs: FileRef[] = []): Promise<boolean> {
+  const send: Send = async (text, refs = []) => {
     const mine = { key: ++count.current, conversationId: conversationId!, text, refs }
     list.toEnd()
     const timer = setTimeout(() => setLate((all) => [...all, mine]), LATE)

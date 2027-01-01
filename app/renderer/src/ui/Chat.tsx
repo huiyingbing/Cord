@@ -20,7 +20,7 @@ export function Chat() {
       {hasMessages ? (
         <div className="messages" ref={list.ref} onScroll={list.onScroll}>
           <AssistantText text={t('main.greeting')} />
-          <Timeline view={view} shown={shown} act={act} variant="main" />
+          <Timeline view={view} shown={shown} act={act} send={send} variant="main" />
           {sending.map((x) => (
             <SendingRow {...x} key={x.key} variant="main" />
           ))}

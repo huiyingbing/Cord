@@ -10,7 +10,7 @@ import { call } from '../lib/api.js'
 import { approvalLabel, approvalNotes } from '../lib/approval.js'
 import { share } from '../lib/live.js'
 import { engineName, useStore, useT, type T } from '../lib/store.js'
-import { refetch, type Act } from '../lib/talk.js'
+import { refetch, type Act, type Send } from '../lib/talk.js'
 import { AgentLogo } from './AgentLogo.js'
 import { ChangedFiles, FilesToChange } from './ChangedFiles.js'
 import { UserText } from './FileRefs.js'
@@ -103,7 +103,7 @@ function useByRun<X extends { runId: string | null }>(list: X[]): Map<string | n
 }
 const NONE: never[] = []
 
-export function Timeline({ view, shown, act, variant }: { view: ConversationView;  shown: number; act: Act; variant: Variant }) {
+export function Timeline({ view, shown, act, send, variant }: { view: ConversationView;  shown: number; act: Act; send: Send; variant: Variant }) {
   const t = useT()
   const itemId = view.conversation.workItemId
   const folder = useStore((s) => (itemId ? s.workspaces.find((w) => w.items.some((i) => i.id === itemId))?.workspace.folder : s.settings?.defaultFolder) ?? null)
@@ -150,7 +150,7 @@ export function Timeline({ view, shown, act, variant }: { view: ConversationView
     for (const p of of(approvals))
       items.push(<ApprovalCard key={`${run.id}:${p.request.requestId}`} run={run} request={p.request} config={view.conversation.config} conversationId={conversationId} folder={folder} act={act} />)
     if (isLatest) {
-      const card = runCard(t, run, view, act, variant)
+      const card = runCard(t, run, view, act, send, variant)
       if (card) items.push(<div key={`${run.id}:card`}>{card}</div>)
     }
   }
@@ -351,7 +351,7 @@ function useRecheck(waiting: boolean, since: number) {
   }, [waiting, since])
 }
 
-function runCard(t: T, run: Run, view: ConversationView, act: Act, variant: Variant): React.ReactNode {
+function runCard(t: T, run: Run, view: ConversationView, act: Act, send: Send, variant: Variant): React.ReactNode {
   const engine = engineName(t, run.engine)
   const conversationId = view.conversation.id
   if (going(run)) {
@@ -373,10 +373,10 @@ function runCard(t: T, run: Run, view: ConversationView, act: Act, variant: Vari
   if (run.status === 'stopped') {
     return <div className="sys-line">{t('run.stopped', { engine })}</div>
   }
-  return stopKind(run) && <StoppedCard run={run} view={view} act={act} variant={variant} />
+  return stopKind(run) && <StoppedCard run={run} view={view} act={act} send={send} variant={variant} />
 }
 
-function StoppedCard({ run, view, act, variant }: { run: Run; view: ConversationView; act: Act; variant: Variant }) {
+function StoppedCard({ run, view, act, send, variant }: { run: Run; view: ConversationView; act: Act; send: Send; variant: Variant }) {
   const t = useT()
   const [busy, setBusy] = useState<'check' | 'go' | null>(null)
   const engine = view.conversation.config.engine
@@ -399,8 +399,7 @@ function StoppedCard({ run, view, act, variant }: { run: Run; view: Conversation
 
   if (!card) return null
   const conversationId = view.conversation.id
-  const go = () =>
-    act(() => (engine === run.engine ? call('run.retry', { runId: run.id }) : call('message.send', { conversationId, text: t('run.continue') })))
+  const go = () => (engine === run.engine ? act(() => call('run.retry', { runId: run.id })) : send(t('run.continue')))
   const press = async (action: () => Promise<unknown>, kind: 'check' | 'go') => {
     setBusy(kind)
     try {

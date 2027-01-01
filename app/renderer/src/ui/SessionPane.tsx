@@ -146,7 +146,7 @@ function ChatTab({ workItemId }: { workItemId: string }) {
   return (
     <>
       <div className="s-messages" ref={list.ref} onScroll={list.onScroll}>
-        <Timeline view={view} shown={shown} act={act} variant="session" />
+        <Timeline view={view} shown={shown} act={act} send={send} variant="session" />
         {sending.map((x) => (
           <SendingRow {...x} key={x.key} variant="session" />
         ))}
