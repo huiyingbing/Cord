@@ -102,7 +102,7 @@ it('requires a main conversation after migration but accepts a first-turn handof
     workspace: 'Admissions', workItem: 'Verify data', topic, details, userMessages: []
   })
   expect(core.getConversationView(id).runs).toMatchObject([{ userMessageIds: [] }])
-  expect(core.schemaVersion()).toBe(20)
+  expect(core.schemaVersion()).toBe(21)
 })
 
 it('requires both handoff fields and counts trimmed details by Unicode code point', async () => {
@@ -188,6 +188,9 @@ it('resumes the main session with sent messages only and waits for the Assistant
     expect(take.input.handoff).toContain(field)
   }
   expect(take.input.handoff).not.toContain('Still queued')
+  expect(take.input.cordRules).toBe(assistant.runs[0]!.input.cordRules)
+  expect(take.input.cordRules).toContain('send_to_work_item')
+  expect(take.input.cordInstructions).toMatch(/override.*send_to_work_item.*propose_plan/i)
   expect(take.input.cordInstructions).toContain('userMessages')
   expect(take.input.cordInstructions).toContain('details')
   expect(take.input.cordInstructions).toContain('你在「工作项」里提到') // Chinese on purpose: Checks the literal handoff example in the Assistant prompt.

@@ -138,6 +138,7 @@ export class CodexMapper {
       case 'item/completed': {
         const item = obj(params.item)
         this.meet(item)
+        if (item.type === 'contextCompaction') return [{ type: 'compacted' }]
         if (!TOOL_ITEMS.has(str(item.type))) return []
         const status = str(item.status)
         const ok = status === '' || status === 'completed'

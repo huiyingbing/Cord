@@ -104,7 +104,7 @@ const userConfig = (network_access: boolean) =>
   writeFileSync(join(dir, 'config.json'), JSON.stringify({ sandbox_mode: 'workspace-write', sandbox_workspace_write: { network_access, writable_roots: [] } }))
 
 const input = (approvalMode: string): EngineInput => ({
-  runId: 'r', sessionId: null, prompt: 'hello', cordInstructions: '', handoff: null, customInstructions: '', memory: '', workspaceRecord: '',
+  runId: 'r', sessionId: null, prompt: 'hello', cordRules: '', rulesUpdated: false, cordInstructions: '', handoff: null, customInstructions: '', memory: '', workspaceRecord: '',
   model: 'm', effort: 'low', approvalMode, folders: [dir], allowedTools: ['web_search'], mcp: { url: 'http://127.0.0.1:1/mcp', token: 'k' }
 })
 const sentSoFar = () => {
@@ -141,6 +141,17 @@ describe('what stays in the Codex app', () => {
     expect(threads().map((m) => m.method)).toEqual(['thread/start'])
     expect(threads()[0]!.params).not.toHaveProperty('ephemeral')
   })
+})
+
+it("puts the fixed rules next to the user's own developer instructions, for a new conversation and a resumed one", async () => {
+  setup()
+  writeFileSync(join(dir, 'config.json'), JSON.stringify({ developer_instructions: 'Mine' }))
+  for await (const event of driver!.start({ ...input('ask'), cordRules: 'Rules' }).events) void event
+  for await (const event of driver!.start({ ...input('ask'), cordRules: 'Rules', sessionId: 'old' }).events) void event
+  const threads = sentSoFar().filter((m) => m.method === 'thread/start' || m.method === 'thread/resume')
+  expect(threads.map((m) => m.method)).toEqual(['thread/start', 'thread/resume'])
+  for (const { params } of threads) expect(params.developerInstructions).toMatch(/^Mine\n\nRules\n/)
+  for (const { params } of sentSoFar().filter((m) => m.method === 'turn/start')) expect(JSON.stringify(params)).not.toContain('Rules')
 })
 
 describe('resuming a Codex conversation that is gone', () => {

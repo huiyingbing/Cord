@@ -12,6 +12,8 @@ import { assistantId, syncItemSession } from './conversations.js'
 import { insertActivity, insertAssistantMessage } from './entries.js'
 import { describeChanges, mergeSettings, toConfig, validateConfig } from './plan-config.js'
 import { replacePendingPlans } from './plan-replacement.js'
+import { lookupVersion, ownEdit } from './session-context.js'
+import { cardDetails } from './workspace-lookup.js'
 import { getDefaultFolder, getWorkModelContext } from './settings.js'
 import { changeDueDate, editWorkItem, setWorkItemStatus } from './work-item.js'
 import { listProgress } from './work-results.js'
@@ -72,7 +74,7 @@ export function createWorkspaceStore(
       changes.push(insertUsage(db, deps, now, {
         event: 'plan_proposed', planId: id, items: input.items.length
       }, input.workspaceId))
-      return id
+      return { planId: id, seen: view ? undefined : lookupVersion(db, { planId: id }) }
     })
   }
 
@@ -164,7 +166,9 @@ export function createWorkspaceStore(
         const plan = getPlan(db, id)
         if (plan.status !== 'open') throw new Error('CORE_PLAN_ALREADY_APPLIED')
         const config = validateConfig(draft, true)
-        db.prepare('UPDATE plan SET draft = ? WHERE id = ?').run(JSON.stringify(config), id)
+        const changed = plan.workspaceId === null && cardDetails(id, plan.draft) !== cardDetails(id, config)
+        db.prepare('UPDATE plan SET draft = ?, lookupVersion = lookupVersion + ? WHERE id = ?')
+          .run(JSON.stringify(config), Number(changed), id)
         changes.push({ entity: 'plan', id })
         return { ...plan, draft: config }
       })
@@ -286,13 +290,14 @@ export function createWorkspaceStore(
   function setDueDate(id: string, due: string | null, scope: string | null, actor: 'assistant' | Run['engine']) {
     let workspaceId: string | undefined
     return write(changes => {
-      const result = changeDueDate(db, deps, changes, id, due, scope, actor)
+      const target = scope === null ? { workspaceId: workspaceOf(db, id) } : null
+      const { result, change } = ownEdit(db, target, () => changeDueDate(db, deps, changes, id, due, scope, actor))
       if (result.changed) {
         changes.push({ entity: 'plan', id: null })
         workspaceId = overview.invalidateItem(id)
         reminders.scan(changes)
       }
-      return result
+      return { ...result, change }
     }, changes => {
       if (workspaceId) changes.unshift(overview.enqueue(workspaceId))
     })

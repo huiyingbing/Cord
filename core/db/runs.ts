@@ -2,7 +2,7 @@ import Database from 'better-sqlite3'
 import { FileRef, type Conversation, type ConversationConfig, type Message, type Run } from '../../contracts/conversation.js'
 import type { CoreChange, CoreDeps } from '../../contracts/core.js'
 import type { EngineErrorKind } from '../../contracts/engine.js'
-import type { PlanConfig, WorkItem } from '../../contracts/workspace.js'
+import type { WorkItem } from '../../contracts/workspace.js'
 import { insertUsage } from '../data/usage.js'
 import { assistantHandoff, messagePrompt, firstHandoff, firstPrompt, introduce, queueAssistantHandoff, switchHandoff } from '../handoff/materials.js'
 import { artifactPath } from '../mcp/artifact.js'
@@ -10,10 +10,11 @@ import type { HandoffRequest } from '../mcp/server.js'
 import { getWorkspaceRecord } from './workspace-record.js'
 import { assistantId, ensureItemSession, getConversation, saveConversationMode } from './conversations.js'
 import { insertAssistantMessage } from './entries.js'
+import { saveSessionContext, sessionContext, workspaceDirectory, type SessionContext } from './session-context.js'
 import { currentApprovalMode, getDefaultFolder } from './settings.js'
 import { getCustomInstructions, getMemory } from './user.js'
 import { prepareLatestProgress, summaryOutdated, type SummaryJob } from './work-results.js'
-import { getWorkspace, getWorkItemFolder, readWorkspaces, workspaceOf } from './workspace-data.js'
+import { getWorkspace, getWorkItemFolder, workspaceOf } from './workspace-data.js'
 
 const fileRefs = FileRef.array()
 
@@ -273,7 +274,9 @@ export function createRunStore(db: Database.Database, deps: CoreDeps) {
     return insertAssistantMessage(db, deps, main, text, now, run.engine)
   }
 
-  const finish = db.transaction((dispatch: Dispatch, outcome: Outcome, autoRetry: boolean, skipSummary = false) => {
+  const finish = db.transaction((
+    dispatch: Dispatch, outcome: Outcome, autoRetry: boolean, skipSummary = false, session?: SessionContext
+  ) => {
     const { run, workItemId, effort } = dispatch
     const { conversationId, id } = run
     const errorKind = outcome.status === 'failed' ? outcome.errorKind : null
@@ -292,6 +295,7 @@ export function createRunStore(db: Database.Database, deps: CoreDeps) {
         config: { engine: run.engine, model: run.model, effort }
       })
     } else if (outcome.status === 'completed') {
+      if (session) saveSessionContext(db, run, session)
       next = dispatchQueued(conversationId)
     }
     const usage = errorKind === null ? null : insertUsage(db, deps, endedAt, {
@@ -335,34 +339,17 @@ export function createRunStore(db: Database.Database, deps: CoreDeps) {
       const { config } = getConversation(db, assistantId(db) ?? run.conversationId)
       return { customInstructions: getCustomInstructions(db), memory: '', config, item, messages, currentProgress }
     }),
-    context: db.transaction((workItemId: string | null) => {
+    context: db.transaction(({ run, workItemId, sessionId }: Dispatch) => {
       const user = userContext()
+      const session = sessionContext(db, run, sessionId, workItemId === null)
       if (workItemId !== null) {
         const workspaceId = workspaceOf(db, workItemId)
         const view = getWorkspace(db, workspaceId)
         const workspaceRecord = getWorkspaceRecord(db, workspaceId).text
-        return { ...user, item: { workspaceId, workItemId, view }, folders: [view.workspace.folder], workspaceRecord }
+        return { ...user, session, item: { workspaceId, workItemId, view }, folders: [view.workspace.folder], workspaceRecord }
       }
-      const defaultFolder = getDefaultFolder(db)
-      const workspaces = readWorkspaces(db)
-      const entered = new Set(db.prepare<[], { id: string }>(
-        'SELECT id FROM work_item WHERE introducedAt IS NOT NULL'
-      ).all().map(row => row.id))
-      const folders = defaultFolder
-        ? [...new Set([defaultFolder, ...workspaces.map(view => view.workspace.folder)])]
-        : []
-      const records = new Map(db.prepare<[], { workspaceId: string; text: string }>(
-        "SELECT workspaceId, text FROM workspace_record WHERE text <> ''"
-      ).all().map(row => [row.workspaceId, row.text]))
-      const workspaceRecord = workspaces.flatMap(({ workspace: { id, name } }) => {
-        const text = records.get(id)
-        return text ? [`${name} (${id})\n${text}`] : []
-      }).join('\n\n')
-      const plans = db.prepare<[], { planId: string; draft: string; record: string }>(`
-        SELECT id AS planId, draft, record
-        FROM plan WHERE workspaceId IS NULL AND status = 'open' AND replacedBy IS NULL ORDER BY seq
-      `).all().map(row => ({ ...row, draft: JSON.parse(row.draft) as PlanConfig }))
-      return { ...user, item: null, workspaces, entered, folders, workspaceRecord, plans }
+      const directory = workspaceDirectory(db, session.reads, getDefaultFolder(db))
+      return { ...user, session, item: null, ...directory, workspaceRecord: '' }
     }),
     enter: enter.immediate,
     queueHandoff: db.transaction((run: Run, workItemId: string, input: HandoffRequest) =>

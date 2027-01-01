@@ -6,10 +6,10 @@ type ArtifactRow = Omit<Extract<SearchHit, { kind: 'artifact' }>, 'kind' | 'work
 type MessageHit = Extract<SearchHit, { kind: 'message' }>
 type MessageRow = Pick<MessageHit, 'id' | 'conversationId' | 'workItemId' | 'author'> & { text: string }
 
-const whitespace = '\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff'
-const searchable = "m.author <> 'note' AND ltrim(m.text, ?) <> ''"
+export const whitespace = '\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff'
+export const searchable = "m.author <> 'note' AND ltrim(m.text, ?) <> ''"
 
-function foldCase(text: string) {
+export function foldCase(text: string) {
   return text.toLowerCase().replaceAll('ς', 'σ')
 }
 
@@ -23,8 +23,7 @@ function match(words: string[], own: string | number[], parent: string) {
   return first
 }
 
-function scanMessages(db: Database.Database, words: string[], parents: Iterable<{ parent: string }>) {
-  type Row = [seq: number, createdAt: number, workItemId: string | null, text: string | null, ...matches: number[]]
+export function messageChecks(words: string[]) {
   const needsLower = /[a-z]/
   const scans = words.reduce((n, word) => n + (needsLower.test(word) ? 2 : 1), 0)
   const useJs = scans > 8 || words.some(word => /(?=\P{ASCII})\p{Cased}|[\ud800-\udfff]/u.test(word))
@@ -37,6 +36,12 @@ function scanMessages(db: Database.Database, words: string[], parents: Iterable<
     const text = needsLower.test(word) ? 'lower(m.text)' : 'm.text'
     return `instr(CAST(${text} AS BLOB), CAST(? AS BLOB))`
   })
+  return { params, checks, fallback }
+}
+
+function scanMessages(db: Database.Database, words: string[], parents: Iterable<{ parent: string }>) {
+  type Row = [seq: number, createdAt: number, workItemId: string | null, text: string | null, ...matches: number[]]
+  const { params, checks, fallback } = messageChecks(words)
   const allInText = params.length > 1 && ![...parents].some(({ parent }) => params.some(word => parent.includes(word)))
   const columns = allInText ? [fallback, `CASE WHEN ${checks.join(' AND ')} THEN 1 ELSE 0 END`] : [fallback, ...checks]
   return db.prepare<string[], Row>(`
@@ -60,6 +65,10 @@ function excerpt(text: string, word: string) {
   return (start ? '…' : '') + chars.slice(start, end).join('') + (end < chars.length ? '…' : '')
 }
 
+export const messageAuthor = `CASE WHEN m.author <> 'agent' THEN m.author
+           WHEN c.kind = 'assistant' THEN 'assistant'
+           ELSE r.engine END`
+
 export function createSearch(db: Database.Database) {
   const count = db.prepare<[string], SearchResult['indexed']>(`
     SELECT count(*) AS messages, (SELECT count(*) FROM artifact) AS artifacts FROM message m WHERE ${searchable}
@@ -69,9 +78,7 @@ export function createSearch(db: Database.Database) {
   `)
   const message = db.prepare<[number], MessageRow>(`
     SELECT m.id, m.conversationId, c.workItemId, m.text,
-      CASE WHEN m.author <> 'agent' THEN m.author
-           WHEN c.kind = 'assistant' THEN 'assistant'
-           ELSE r.engine END AS author
+      ${messageAuthor} AS author
     FROM message m JOIN conversation c ON c.id = m.conversationId
     LEFT JOIN run r ON r.id = m.runId
     WHERE m.seq = ?

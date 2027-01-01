@@ -1,12 +1,13 @@
 // Opens the database and applies schema migrations in order.
 
-import { deliverySchema } from './schema-v17.js'
 import { existsSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import Database from 'better-sqlite3'
 import { CORE_DB_FILENAME, type CoreDeps } from '../../contracts/core.js'
+import { lookupSchema } from './schema-v21.js'
 import { runOutputSchema } from './schema-v20.js'
 import { finishApprovalMigration, itemApprovalAndRefsSchema } from './schema-v19.js'
+import { deliverySchema } from './schema-v17.js'
 import { finishRecordMigration } from './workspace-record.js'
 import { migratePlanReplacements } from './plan-replacement.js'
 import { planRecordSchema } from './schema-v15.js'
@@ -32,7 +33,7 @@ export const migrations: readonly Migration[] = [
   planSnapshotSchema, planRecordSchema, migratePlanReplacements, deliverySchema,
   `ALTER TABLE workspace ADD COLUMN position INTEGER NOT NULL DEFAULT 0;
    UPDATE workspace SET position = seq;`,
-  itemApprovalAndRefsSchema, runOutputSchema
+  itemApprovalAndRefsSchema, runOutputSchema, lookupSchema
 ]
 
 export function readSchemaVersion(db: Database.Database): number {

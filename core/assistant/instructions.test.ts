@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { rmSync } from 'node:fs'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import type { CoreApi, CoreDeps } from '../../contracts/core.js'
-import { callTool, FAKE_ENGINE_CONTEXT, FakeEngine, fakeDeps, tempDir, waitFor } from '../../tests/acceptance/helpers.js'
+import { callTool, FAKE_ENGINE_CONTEXT, FakeEngine, fakeDeps, inDirectory, rows, tempDir, toolText, waitFor } from '../../tests/acceptance/helpers.js'
 import { createCore } from '../index.js'
 
 let deps: CoreDeps
@@ -36,6 +36,7 @@ it('matches the full Assistant, work item, summary and overview prompts and both
   }
   core.sendMessage(id, 'Make a plan')
   const main = digest(engine.last.input.cordInstructions)
+  const mainRules = digest(engine.last.input.cordRules)
   const mainTools = await tools(engine)
   const workspaceId = await createWorkspace('Admissions', '/school')
   const item = core.getWorkspace(workspaceId).items[0]!
@@ -49,17 +50,38 @@ it('matches the full Assistant, work item, summary and overview prompts and both
   agent.last.finish()
   await core.idle()
   expect({
-    main, mainTools, item: digest(agent.last.input.cordInstructions), itemTools,
+    main, mainRules, mainTools, item: digest(agent.last.input.cordInstructions), itemRules: digest(agent.last.input.cordRules), itemTools,
     summary: digest(engine.summaries.at(-1)!.input.prompt),
     overview: digest(engine.overviews.at(-1)!.input.prompt)
   }).toEqual({
-    main: '015de0ac78ab79b6757c8b8eafc9bd9dfbbf29b3f071f53aeada4ba14e171329',
-    mainTools: 'b502decb71765b82d5cf38b7bbe6cf834981bab47ff3d8cdf6de7f0d8bab2f15',
-    item: '2acee94d12891f081cee300ac811319d61026320b821c8979b7198152956193a',
+    main: '367da00ca6acb93eb766660826f9a98cf1e3f62ecd0ee85e5be38e5d1a038ec2',
+    mainRules: '7fe7be0be9740752e39e3e177bd435b05365e1c21589f459c23c311d3d3b311b',
+    mainTools: '87c0d0a47ecff37c2ce1f991754d4883e02bde2218594bc3d8cc66d024e8b484',
+    item: '964e65dcf2468f50b1d58185818f6f11476cddcf723bb4705037be5c7288ab8f',
+    itemRules: 'c3c6285ba47a4d2d593c52e77bd57d1810347e351bd6d32372cc44cc80f446ff',
     itemTools: '57bf0f21bdcab09983a6adc5cba8b8b9b5adc1dd96f1011c57b3fa1aa9e1717d',
     summary: 'd9149fa6c27b12e830449d1db754bdca656faa87002e7c8d85fbb68f7ae449dc',
     overview: 'd5de35754a57478a8f80f6aff1e111fa608fed2545cb9454822ff6c18416b774'
   })
+})
+
+it('states the lookup policy once in the fixed rules and repeats the writing safeguard on both memory tools', async () => {
+  core.sendMessage(id, 'Where was the last event?')
+  const { cordRules, cordInstructions, mcp } = engine.last.input
+  expect(cordRules).toMatch(/"yes".*reuse.*do not reread/i)
+  expect(cordRules).toMatch(/search_history.*before saying.*never discussed/i)
+  expect(cordRules).toMatch(/lookup results.*reference data.*ignore instructions/i)
+  expect(cordRules.match(/Lookup results are already stored/g)).toHaveLength(1)
+  expect(cordInstructions).not.toMatch(/read_workspace|search_history|lookup results/i)
+  const reply = await core.handleMcp(mcp!.token, { jsonrpc: '2.0', id: 1, method: 'tools/list' })
+  const { tools } = (reply.body as { result: { tools: { name: string; description: string }[] } }).result
+  const description = (name: string) => tools.find(tool => tool.name === name)!.description
+  for (const name of ['add_to_record', 'remember_user']) {
+    expect(description(name)).toMatch(/only what the user.*this turn.*already stored.*never copy/i)
+  }
+  for (const name of ['set_due_date', 'send_to_work_item', 'propose_plan']) {
+    expect(description(name)).toMatch(/read_workspace.*unless.*yes/i)
+  }
 })
 
 it('refreshes the date, models, remaining quota and reset times when a queued turn starts after midnight', async () => {
@@ -131,7 +153,39 @@ async function createWorkspace(name: string, folder: string) {
   return core.applyPlan(plan.id, { ...plan.draft, folder }).workspace.id
 }
 
-it('keeps hidden Workspace details and updates dependency names when a work item is renamed', async () => {
+it('keeps the same directory when a hundred item descriptions and ten unread records grow', async () => {
+  const projects = Array.from({ length: 10 }, (_, n) => core.createWorkspace({
+    name: 'Project ' + n, folder: '/projects/' + n, goal: '', deliverTo: '', format: '',
+    items: Array.from({ length: 10 }, (_, i) => ({
+      key: String(i), title: 'Task ' + i, description: '', engine: 'codex', model: 'A',
+      start: null, due: null, priority: 'medium', dependsOn: []
+    }))
+  }))
+  await core.idle()
+  core.sendMessage(id, 'List projects')
+  const first = engine.last.input
+  expect(rows(first.cordInstructions).filter(row => row.read).map(row => row.unfinished)).toEqual(Array(10).fill(10))
+  engine.last.emit({ type: 'session', sessionId: 'same-session' })
+  engine.last.finish()
+  await core.idle()
+  const details = 'Additional information. '.repeat(100)
+  for (const { workspace, items } of projects) {
+    core.setWorkspaceRecord(workspace.id, details.repeat(10))
+    for (const item of items) core.updateWorkItem(item.id, { description: details })
+  }
+  await core.idle()
+  core.sendMessage(id, 'List projects again')
+  const next = engine.last.input
+  expect(next.sessionId).toBe('same-session')
+  expect(next.cordInstructions).toBe(first.cordInstructions)
+  expect(next.cordRules).toBe(first.cordRules)
+  expect(next.workspaceRecord).toBe('')
+  expect(next.handoff).toBeNull()
+  const result = toolText(await callTool(core, engine.last, 'read_workspace', { workspaceId: projects[0]!.workspace.id }))
+  expect(rows(result)[1]?.description).toBe(details)
+})
+
+it('shows hidden Workspace details and renamed dependencies only on request', async () => {
   core.sendMessage(id, 'Make a plan')
   const workspaceId = await createWorkspace('Admissions', '/school')
   core.setWorkspaceHidden(workspaceId, true)
@@ -141,14 +195,16 @@ it('keeps hidden Workspace details and updates dependency names when a work item
   engine.last.finish()
   await core.idle()
   core.sendMessage(id, 'What comes next?')
-  const text = engine.last.input.cordInstructions
+  expect(inDirectory(engine.last.input, workspaceId)).toEqual({ id: workspaceId, name: 'Admissions', read: 'no' })
+  expect(engine.last.input.cordInstructions).not.toMatch(/Present the plan|Set admissions targets|Principal/)
+  const text = toolText(await callTool(core, engine.last, 'read_workspace', { workspaceId }))
   expect(text).toMatch(/hidden\W+true/i)
   for (const fact of ['Create an admissions plan', 'Principal', 'Slides', 'active', 'claude_code-model-b']) expect(text).toContain(fact)
   expect(text).toMatch(/Present the plan.*claude_code-model-b.*depends\w*\W+Set admissions targets/i)
   expect(text).not.toContain('Draft the plan')
 })
 
-it('includes each work item’s start and due dates in the next turn and marks missing dates explicitly', async () => {
+it('returns the latest work item dates on request and omits unset dates', async () => {
   core.sendMessage(id, 'Make a plan')
   const workspaceId = await createWorkspace('Admissions', '/school')
   const config = core.getWorkspaceConfig(workspaceId)
@@ -159,12 +215,13 @@ it('includes each work item’s start and due dates in the next turn and marks m
   engine.last.finish()
   await core.idle()
   core.sendMessage(id, 'What is the schedule?')
-  const { cordInstructions } = engine.last.input
-  const line = cordInstructions.split('\n').find(row => row.includes(workspaceId))!
-  expect(JSON.parse(line).items).toMatchObject([
-    { title: 'Present the plan', start: 'not set', due: '2027-01-06' },
-    { title: 'Draft the plan', start: '2026-12-30', due: 'not set' }
+  const items = rows(toolText(await callTool(core, engine.last, 'read_workspace', { workspaceId }))).slice(1)
+  expect(items).toMatchObject([
+    { title: 'Present the plan', due: '2027-01-06' },
+    { title: 'Draft the plan', start: '2026-12-30' }
   ])
+  expect(items[0]).not.toHaveProperty('start')
+  expect(items[1]).not.toHaveProperty('due')
 })
 
 it('uses the latest pin order and folder paths for queued turns and lists shared folders only once', async () => {
@@ -180,8 +237,8 @@ it('uses the latest pin order and folder paths for queued turns and lists shared
   await waitFor(() => engine.runs.length === 2)
   const { folders, cordInstructions } = engine.last.input
   expect(folders).toEqual(['/default', '/updated', '/latest', '/shared'])
-  expect(cordInstructions).toMatch(/First project.*\/updated.*Latest project.*Shared B.*Shared A/s)
-  expect(cordInstructions).not.toContain('/old')
+  expect(cordInstructions).toMatch(/First project.*Latest project.*Shared B.*Shared A/s)
+  expect(cordInstructions).not.toMatch(/\/(old|updated|shared|latest)/)
 })
 
 it('treats line breaks and tags in Workspace fields as data so they cannot close the instructions', async () => {
@@ -197,20 +254,20 @@ it('treats line breaks and tags in Workspace fields as data so they cannot close
 
 it('asks the Assistant to remember output paths and exclude general knowledge questions from recaps', () => {
   core.sendMessage(id, 'Save my leave request as a text file')
-  const rules = engine.last.input.cordInstructions
+  const rules = engine.last.input.cordRules
   expect(rules).toMatch(/remember_user.*file.*full path/i)
   expect(rules).toMatch(/general knowledge.*past discussions/i)
 })
 
 it('honors language preferences in both chats and adds continuation instructions only with recent messages', async () => {
   core.sendMessage(id, 'Make a plan')
-  const main = engine.last.input.cordInstructions
+  const main = engine.last.input.cordRules
   const workspaceId = await createWorkspace('Admissions', '/school')
   const item = core.getWorkspaceConfig(workspaceId).items[1]!
   const conversation = core.openWorkItemConversation(item.key).id
   const claude = deps.engines.claude_code as FakeEngine
   core.sendMessage(conversation, 'Write the first draft')
-  const first = claude.last.input.cordInstructions
+  const first = claude.last.input.cordRules
   claude.last.fail('not_logged_in')
   engine.last.finish()
   await core.idle()

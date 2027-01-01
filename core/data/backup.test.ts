@@ -189,7 +189,7 @@ it.each(['schemaVersion', 'formatVersion'])('rejects inspection and restore of a
 })
 
 it.each([
-  ['a broken foreign key', "PRAGMA foreign_keys = OFF; INSERT INTO engine_session VALUES ('missing','codex','s')"],
+  ['a broken foreign key', "PRAGMA foreign_keys = OFF; INSERT INTO engine_session (conversationId,engine,sessionId) VALUES ('missing','codex','s')"],
   ['a version mismatch', 'PRAGMA user_version = 3'],
   ['a missing application table', 'DROP TABLE user_memory']
 ])('rejects %s even when the database hash and size match', async (_, sql) => {
@@ -510,7 +510,7 @@ it('preserves v18 messages, models and approval choices and fills missing modes 
       expect((deps.engines.codex as FakeEngine).last.input.prompt).toBe(
         `Check both spreadsheets\n\nReferenced files:\n${files.join('\n')}\n\nContinue`
       )
-      expect(core.schemaVersion()).toBe(20)
+      expect(core.schemaVersion()).toBe(21)
     } finally {
       core.close()
     }
@@ -535,7 +535,7 @@ it('opens v19 conversations after upgrade and restore with no file changes or st
   function check() {
     const core = createCore(deps)
     try {
-      expect(core.schemaVersion()).toBe(20)
+      expect(core.schemaVersion()).toBe(21)
       expect(core.getConversationView('main')).toMatchObject({
         messages: [{ text: 'Old reply' }], runs: [{ id: 'r', status: 'stopped' }], changedFiles: [], steps: []
       })

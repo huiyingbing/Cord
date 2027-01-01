@@ -119,7 +119,8 @@ describe('main conversation runs', () => {
     expect(engine.runs).toHaveLength(1)
     expect(engine.last.input).toEqual({
       runId: view().runs[0]!.id, sessionId: null, prompt: 'A', model: 'A', effort: 'high', approvalMode: 'ask',
-      cordInstructions: expect.stringContaining('propose_plan'),
+      cordRules: expect.stringContaining('propose_plan'), rulesUpdated: false,
+      cordInstructions: expect.stringContaining('no Workspaces'),
       customInstructions: '', memory: '', workspaceRecord: '', handoff: null, folders: [],
       allowedTools: ['web_search'], mcp: { url: FAKE_MCP_URL, token: expect.stringMatching(/\S/) }
     })

@@ -40,7 +40,7 @@ export function createAssistantQueue(
     const { engine, model, effort } = config
     job.handle = deps.engines[engine].start({
       runId: deps.newId(), sessionId: null, model, effort, approvalMode: nativeApprovalMode(deps, engine),
-      ...request,
+      ...request, cordRules: '', rulesUpdated: false,
       folders: [], allowedTools: [], workspaceRecord: '', mcp: null, handoff: null
     })
     let text = ''

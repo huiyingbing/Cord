@@ -4,8 +4,10 @@ import type { CoreChange, CreateCore } from '../contracts/core.js'
 import { createCoordinator } from './coordinator/coordinator.js'
 import { backupBeforeUpgrade, createBackup } from './data/backup.js'
 import { createExportAll } from './data/export.js'
+import { createHistoryLookup } from './data/history.js'
 import { createSearch } from './data/search.js'
 import { createUsageApi } from './data/usage.js'
+import { createWorkspaceLookup } from './db/workspace-lookup.js'
 import { createRecordStore } from './db/workspace-record.js'
 import { createConversationApi } from './db/conversations.js'
 import { openDatabase, readSchemaVersion } from './db/database.js'
@@ -50,6 +52,7 @@ export const createCore: CreateCore = (deps) => {
     search: createSearch(db),
     getOverviewReminder: coordinator.getOverviewReminder,
     handleMcp: createMcpHandler(deps.appVersion, {
+      ...createWorkspaceLookup(db), ...createHistoryLookup(db),
       getRun: coordinator.getMcpRun, propose: workspaces.propose, remember: user.remember, addToRecord: records.add,
       setDueDate: workspaces.setDueDate,
       updateProgress: coordinator.updateProgress, updateSteps: coordinator.updateSteps, submitArtifact: results.submitArtifact,

@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { EngineEvent, EngineInput } from '../../contracts/engine.js'
 import { codexConfig } from './connection.js'
-import { codexModel, codexPrompt, codexThreadConfig, codexTurnSettings, codexWorkspaceWrite } from './driver.js'
+import { codexModel, codexDeveloperInstructions, codexPrompt, codexThreadConfig, codexTurnSettings, codexWorkspaceWrite } from './driver.js'
 import { approvalFromCodex, CODEX_APPROVAL_METHODS, classifyCodexError, classifyCodexRequestError, CodexMapper, codexApprovalResult, isApprovalElicitation, quotaFromCodex } from './mapper.js'
 
 type Line = { method: string; params: Record<string, unknown>; id?: number }
@@ -261,11 +261,32 @@ describe('Codex settings', () => {
 
   it('asks Codex to use its own edit tool so changes can be shown, except in background work', () => {
     const input: EngineInput = {
-      runId: 'r', sessionId: null, prompt: 'Change this', cordInstructions: 'Notes', handoff: null, customInstructions: '', memory: '', workspaceRecord: '',
+      runId: 'r', sessionId: null, prompt: 'Change this', cordRules: 'Rules', rulesUpdated: false, cordInstructions: 'Notes', handoff: null, customInstructions: '', memory: '', workspaceRecord: '',
       model: 'm', effort: null, folders: ['/a'], allowedTools: ['web_search'], approvalMode: 'ask', mcp: { url: 'http://127.0.0.1:5/mcp', token: 't' }
     }
-    expect(codexPrompt(input)).toMatch(/Notes\n[^<]*apply_patch/)
-    expect(codexPrompt({ ...input, folders: [], allowedTools: [], mcp: null })).not.toContain('apply_patch')
+    expect(codexDeveloperInstructions(input, {}).developerInstructions).toMatch(/^Rules\n[^<]*apply_patch/)
+    expect(codexPrompt(input)).not.toMatch(/Rules|apply_patch/)
+    expect(codexPrompt({ ...input, rulesUpdated: true })).toMatch(/<cord_rules>\n.*\nRules\n[^<]*apply_patch/)
+    const background = { ...input, cordRules: '', folders: [], allowedTools: [], mcp: null }
+    expect(codexDeveloperInstructions(background, { developer_instructions: 'Mine' })).toEqual({})
+    expect(codexPrompt(background)).not.toContain('apply_patch')
+  })
+
+  it("keeps the user's own developer instructions in front of Cord's rules", () => {
+    const input = { cordRules: 'Rules', folders: ['/a'], mcp: null } as unknown as EngineInput
+    expect(codexDeveloperInstructions(input, { developer_instructions: 'Mine' }).developerInstructions).toMatch(/^Mine\n\nRules\n/)
+    for (const config of [undefined, null, { developer_instructions: null }, { developer_instructions: ' ' }]) {
+      expect(codexDeveloperInstructions(input, config).developerInstructions).toMatch(/^Rules\n/)
+    }
+  })
+
+  it("says when Codex has compacted the conversation, but not when a helper's was", () => {
+    const m = new CodexMapper('t', { cwd: '/', read: () => null }, new Set(['h']))
+    const item = { type: 'contextCompaction', id: 'c', startedAtMs: 1, completedAtMs: 2 }
+    expect(m.notification('item/started', { threadId: 't', turnId: 'u', item })).toEqual([])
+    expect(m.notification('item/completed', { threadId: 't', turnId: 'u', item })).toEqual([{ type: 'compacted' }])
+    expect(m.helperNotification('item/completed', { threadId: 'h', turnId: 'v', item })).toEqual([])
+    expect(m.finished).toBe(false)
   })
 
   it('replies to approval requests', () => {

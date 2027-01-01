@@ -95,9 +95,11 @@ export function editWorkItem(
       approvalMode = coalesce(@mode, approvalMode),
       priority = @priority, start = @start, due = @due WHERE id = @id
   `).run({ ...after, mode })
-  db.prepare('DELETE FROM dependency WHERE itemId = ?').run(id)
-  const link = db.prepare('INSERT INTO dependency (itemId, dependsOn, position) VALUES (?, ?, ?)')
-  after.dependsOn.forEach((target, position) => link.run(id, target, position))
+  if (dependenciesChanged(before.dependsOn, after.dependsOn)) {
+    db.prepare('DELETE FROM dependency WHERE itemId = ?').run(id)
+    const link = db.prepare('INSERT INTO dependency (itemId, dependsOn, position) VALUES (?, ?, ?)')
+    after.dependsOn.forEach((target, position) => link.run(id, target, position))
+  }
   const conversationId = syncItemSession(db, changes, before, after) ?? ensureItemSession(db, deps, id, changes)
   const now = deps.now()
   const summary = edits.join(deps.t('activity.separator'))

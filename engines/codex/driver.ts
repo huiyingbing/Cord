@@ -54,9 +54,19 @@ const BACKGROUND_FEATURES_OFF = [
   'browser_use_external', 'computer_use', 'in_app_browser', 'tool_suggest', 'goals', 'hooks'
 ]
 
+function codexRules(input: EngineInput): string {
+  if (isBackgroundRun(input)) return input.cordRules
+  return `${input.cordRules}\nCreate, edit, move and delete text files with apply_patch, not with shell commands or scripts. The user can only see changes made with apply_patch.`
+}
+
+export function codexDeveloperInstructions(input: EngineInput, config: unknown): { developerInstructions?: string } {
+  if (isBackgroundRun(input)) return {}
+  const own = ((config ?? {}) as Json).developer_instructions
+  return { developerInstructions: [own, codexRules(input)].filter((t) => typeof t === 'string' && t.trim()).join('\n\n') }
+}
+
 export function codexPrompt(input: EngineInput): string {
-  if (isBackgroundRun(input)) return composePrompt(input)
-  return composePrompt({ ...input, cordInstructions: `${input.cordInstructions}\nCreate, edit, move and delete text files with apply_patch, not with shell commands or scripts. The user can only see changes made with apply_patch.` })
+  return composePrompt({ ...input, cordRules: codexRules(input) })
 }
 
 export function codexThreadConfig(input: Pick<EngineInput, 'allowedTools' | 'mcp' | 'folders'>): Json {
@@ -214,9 +224,11 @@ export function createCodexDriver(options: CodexDriverOptions): EngineDriver {
 
       const cwd = input.folders[0] ?? emptyDir
       mkdirSync(cwd, { recursive: true })
-      const own = await conn.request('config/read', {}).then((r) => codexWorkspaceWrite(r.config), (error: Error) => (error instanceof NoReply ? error : undefined))
-      if (own instanceof NoReply) return hung(own)
+      const config = await conn.request('config/read', {}).then((r) => r.config, (error: Error) => (error instanceof NoReply ? error : undefined))
+      if (config instanceof NoReply) return hung(config)
       if (stopRequested) return fail('crashed', 'stopped before start')
+      const own = codexWorkspaceWrite(config)
+      const rules = codexDeveloperInstructions(input, config)
       const { thread } = codexTurnSettings(mode, input.folders, own)
       const threadConfig = codexThreadConfig(input)
       const background = isBackgroundRun(input)
@@ -229,10 +241,10 @@ export function createCodexDriver(options: CodexDriverOptions): EngineDriver {
             loaded.delete(input.sessionId)
             await conn.request('thread/unsubscribe', { threadId: input.sessionId })
           }
-          const r = await conn.request('thread/resume', { threadId: input.sessionId, cwd, model: input.model, config: threadConfig, ...thread })
+          const r = await conn.request('thread/resume', { threadId: input.sessionId, cwd, model: input.model, config: threadConfig, ...rules, ...thread })
           threadId = String((r.thread as Json | undefined)?.id ?? input.sessionId)
         } else {
-          const r = await conn.request('thread/start', { cwd, model: input.model, config: threadConfig, ...thread, ...(background && { ephemeral: true }) })
+          const r = await conn.request('thread/start', { cwd, model: input.model, config: threadConfig, ...rules, ...thread, ...(background && { ephemeral: true }) })
           threadId = String((r.thread as Json).id)
         }
       } catch (error) {

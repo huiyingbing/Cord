@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import Database from 'better-sqlite3'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { CORE_DB_FILENAME, type CoreApi, type CoreChange, type CoreDeps } from '../../contracts/core.js'
-import { callTool, FAKE_ENGINE_CONTEXT, FakeEngine, fakeDeps, nameLine, tempDir } from '../../tests/acceptance/helpers.js'
+import { callTool, FAKE_ENGINE_CONTEXT, FakeEngine, fakeDeps, nameLine, rows, tempDir, toolText } from '../../tests/acceptance/helpers.js'
 import { createCore } from '../index.js'
 
 let deps: CoreDeps
@@ -295,14 +295,13 @@ it('lists dependencies in draft order and keeps tags and line breaks on one line
   engine.last.finish()
   await core.idle()
   core.sendMessage(id, 'Add another work item')
-  const prompt = engine.last.input.cordInstructions
-  const line = prompt.split('\n').find(row => row.includes('"planId"'))!
-  expect(line).not.toContain('<')
-  expect(JSON.parse(line).items).toEqual([
+  const prompt = toolText(await callTool(core, engine.last, 'read_workspace', { planId: plan.id }))
+  expect(prompt).not.toContain('<')
+  expect(rows(prompt).slice(1)).toEqual([
     { ...item, title: 'Review', description, priority: 'high', dependsOn: [2] },
     { ...item, description: '', priority: 'medium', dependsOn: [] }
   ])
-  expect(prompt).toMatch(/only the first card.*replaces/i)
+  expect(engine.last.input.cordRules).toMatch(/only the first card.*replaces/i)
 })
 
 it('follows a replaced card to its Workspace and suggests omitting replaces after deletion', async () => {

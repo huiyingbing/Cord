@@ -20,7 +20,7 @@ function replay(name: string, setup: (m: ClaudeMapper) => void = () => {}): Engi
 const text = (events: EngineEvent[]) => events.map((e) => (e.type === 'text_delta' ? e.text : '')).join('')
 
 const base: EngineInput = {
-  runId: 'r', sessionId: null, prompt: 'hi', cordInstructions: '', handoff: null, customInstructions: '', memory: '', workspaceRecord: '',
+  runId: 'r', sessionId: null, prompt: 'hi', cordRules: '', rulesUpdated: false, cordInstructions: '', handoff: null, customInstructions: '', memory: '', workspaceRecord: '',
   model: 'opus', effort: null, folders: [], allowedTools: [], approvalMode: 'manual', mcp: null
 }
 
@@ -257,6 +257,17 @@ describe('resuming a Claude Code conversation that is gone', () => {
   })
 })
 
+it('says when Claude Code has compacted the conversation, and carries on with the turn', () => {
+  const m = new ClaudeMapper()
+  const lines = [
+    { type: 'system', subtype: 'status', status: 'compacting', session_id: 's' },
+    { type: 'system', subtype: 'status', status: null, compact_result: 'success', session_id: 's' },
+    { type: 'system', subtype: 'compact_boundary', session_id: 's', compact_metadata: { trigger: 'auto', pre_tokens: 3311, post_tokens: 1085 } }
+  ]
+  expect(lines.flatMap((l) => m.handle(l))).toEqual([{ type: 'compacted' }])
+  expect(m.finished).toBe(false)
+})
+
 describe('Claude Code launch arguments', () => {
   it("follows the user's own setup, with plugins, skills, hooks, MCP servers and the default tools", () => {
     const args = claudeArgs({ ...base, folders: ['/a'], mcp: { url: 'http://127.0.0.1:5/mcp', token: 'tok' } }, 's1', false)
@@ -286,13 +297,20 @@ describe('Claude Code launch arguments', () => {
     expect(args).not.toContain('--disallowedTools')
   })
 
-  it("reads the MCP token from the environment and lets Cord's own tools run without asking", () => {
+  it('puts the fixed rules in the system prompt, and leaves it alone when there are none', () => {
+    const args = claudeArgs({ ...base, cordRules: 'Do only what the user asks.', folders: ['/a'] }, 's1', true)
+    expect(args[args.indexOf('--append-system-prompt') + 1]).toBe('Do only what the user asks.')
+    expect(claudeArgs(base, 's1', false)).not.toContain('--append-system-prompt')
+  })
+
+  it("reads the MCP token from the environment and lets Cord's own tools run without asking or looking them up first", () => {
     expect(claudeArgs(base, 's1', false)).not.toContain('--allowedTools')
     const args = claudeArgs({ ...base, mcp: { url: 'http://127.0.0.1:5/mcp', token: 'tok' } }, 's1', false)
     expect(args[args.indexOf('--allowedTools') + 1]).toBe('mcp__cord')
     const config = args[args.indexOf('--mcp-config') + 1] ?? ''
     expect(config).toContain('${CORD_TOKEN}')
     expect(config).not.toContain('tok"')
+    expect(JSON.parse(config)).toMatchObject({ mcpServers: { cord: { alwaysLoad: true } } })
   })
 
   it("leaves file access and commands to Claude Code's own rules, with no extra sandbox", () => {

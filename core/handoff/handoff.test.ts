@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import Database from 'better-sqlite3'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { CORE_DB_FILENAME, type CoreApi, type CoreDeps } from '../../contracts/core.js'
-import { callTool, FakeEngine, fakeDeps, tempDir, toolFailed, waitFor } from '../../tests/acceptance/helpers.js'
+import { callTool, FakeEngine, fakeDeps, rows, tempDir, toolFailed, toolText, waitFor } from '../../tests/acceptance/helpers.js'
 import { createCore } from '../index.js'
 
 let deps: CoreDeps
@@ -111,12 +111,12 @@ it('keeps the original handoff on retry and gives current settings and Workspace
   core.updateWorkItem(first, { description: 'Count registrations by grade', due: '2026-12-24' })
   core.setWorkspaceRecord(workspace, 'Decided to switch to PowerPoint')
   core.retryRun(start.input.runId)
-  const { handoff, cordInstructions, workspaceRecord } = codex.last.input
+  const { handoff, cordRules, cordInstructions, workspaceRecord } = codex.last.input
   expect(handoff).toBe(start.input.handoff)
   for (const value of ['Fall registration', 'Count registrations by grade', '2026-12-24', 'Spreadsheet']) expect(cordInstructions).toContain(value)
   expect(workspaceRecord).toContain('Decided to switch to PowerPoint')
-  expect(cordInstructions).toContain('use the configuration below over the handoff')
-  expect(cordInstructions).toContain('Newer decisions in the Workspace record override the original goal, recipient and format')
+  expect(cordRules).toMatch(/use the configuration.*over the handoff/i)
+  expect(cordRules).toContain('Newer decisions in the Workspace record override the original goal, recipient and format')
 })
 
 it('rejects forged work item IDs, counts Unicode characters and rolls back updates if writing a note fails', async () => {
@@ -219,8 +219,8 @@ it('shows work item IDs and entry flags and preserves question and dependency or
   }
   core.sendMessage(main, 'I have two questions')
   const run = codex.last
-  const record = run.input.cordInstructions.split('\n').find(line => line.includes(workspace))!
-  expect(JSON.parse(record).items).toMatchObject([
+  const details = toolText(await callTool(core, run, 'read_workspace', { workspaceId: workspace }))
+  expect(rows(details).slice(1)).toMatchObject([
     { id: first, entered: true }, { id: second, entered: true }, { id: report, entered: false }
   ])
   const tools = await core.handleMcp(run.input.mcp!.token, { jsonrpc: '2.0', id: 1, method: 'tools/list' })

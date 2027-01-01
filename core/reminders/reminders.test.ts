@@ -47,7 +47,7 @@ afterEach(() => {
 })
 
 it('preserves v9 work items, message sources, notes and memory and defers reminders until a main chat exists', async () => {
-  expect(core.schemaVersion()).toBe(20)
+  expect(core.schemaVersion()).toBe(21)
   expect(core.getWorkspace('w')).toMatchObject({ nextItemId: 'a', items: [{ id: 'a' }, { id: 'b', dependsOn: ['a'] }] })
   expect(core.getConversationView('session')).toMatchObject({ messages: [{ id: 'u', text: 'Check the data first' }], reminders: [] })
   expect(core.listProgress('a')).toMatchObject([{ id: 'p', text: 'Reporting rules need verification', sourceMessageId: 'u' }])

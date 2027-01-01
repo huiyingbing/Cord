@@ -97,6 +97,7 @@ export class ClaudeMapper {
         break
       }
       case 'system': {
+        if (m.subtype === 'compact_boundary') out.push({ type: 'compacted' })
         if (m.subtype === 'background_tasks_changed') this.helpers = arr(m.tasks).filter((t) => HELPER_TASKS.has(str(obj(t).task_type))).length
         if (m.subtype === 'session_state_changed') {
           this.state = str(m.state)

@@ -6,6 +6,7 @@ import type { EngineId, EngineRun, Step } from '../../contracts/engine.js'
 import { assistantInstructions, workItemInstructions } from '../assistant/instructions.js'
 import { createEventStore, runChange } from '../db/run-events.js'
 import { createRunStore, type Dispatch, type Outcome } from '../db/runs.js'
+import type { SessionContext } from '../db/session-context.js'
 import { getWorkModelContext, type ApprovalUpdates } from '../db/settings.js'
 import { createProgressWriter } from '../db/work-results.js'
 import { assistantHandoffFlags, hasRecentWorkItemConversation } from '../handoff/materials.js'
@@ -16,6 +17,7 @@ import { createAssistantQueue } from './summary.js'
 type RunApi = Pick<CoreApi, 'enterWorkItem' | 'sendMessage' | 'withdrawMessage' | 'stopRun' | 'retryRun' | 'respondApproval' | 'idle'>
 
 interface ActiveRun {
+  session: SessionContext
   dispatch: Dispatch
   workspaceId: string | null
   handle: EngineRun
@@ -115,7 +117,7 @@ export function createCoordinator(db: Database.Database, deps: CoreDeps, notify:
     if (active.get(run.conversationId) !== current) return
     const autoRetry = current.canRetry && outcome.status === 'failed'
       && (outcome.errorKind === 'network' || outcome.errorKind === 'provider_error')
-    const { next, usage, notice, summary } = store.finish(current.dispatch, outcome, autoRetry, current.skipSummary)
+    const { next, usage, notice, summary } = store.finish(current.dispatch, outcome, autoRetry, current.skipSummary, current.session)
     active.delete(run.conversationId)
     if (summary) jobs.enqueue(summary)
     if (next) launch(next, { canRetry: !autoRetry })
@@ -169,7 +171,7 @@ export function createCoordinator(db: Database.Database, deps: CoreDeps, notify:
           }
           continue
         }
-        const change = events.save(run, event)
+        const change = events.save(run, current.session, event)
         if (change) notify(change)
       }
     } catch {
@@ -181,21 +183,24 @@ export function createCoordinator(db: Database.Database, deps: CoreDeps, notify:
   function launch(dispatch: Dispatch, { canRetry = true, announced = false } = {}) {
     const { run, effort, prompt, sessionId } = dispatch
     let handle: EngineRun
+    let session: SessionContext
     let workspaceId: string | null
     const mcp = createMcpAccess(deps.mcpUrl)
     try {
-      const context = store.context(dispatch.workItemId)
+      const context = store.context(dispatch)
+      session = context.session
       const { folders, customInstructions, memory, workspaceRecord } = context
       workspaceId = context.item?.workspaceId ?? null
       const cordInstructions = context.item
         ? workItemInstructions(context.item, hasRecentWorkItemConversation(dispatch.handoff))
         : assistantInstructions(
-          run.startedAt, getWorkModelContext(db, deps.engineContext()).engines, context.workspaces, context.entered,
-          assistantHandoffFlags(dispatch.handoff), context.plans
+          run.startedAt, getWorkModelContext(db, deps.engineContext()).engines, context.directory,
+          assistantHandoffFlags(dispatch.handoff)
         )
       handle = deps.engines[run.engine].start({
         runId: run.id, sessionId, prompt, model: run.model, effort, approvalMode: run.approvalMode,
-        cordInstructions, customInstructions, memory, workspaceRecord, handoff: dispatch.handoff,
+        cordRules: session.cordRules, rulesUpdated: session.rulesUpdated, cordInstructions,
+        customInstructions, memory, workspaceRecord, handoff: dispatch.handoff,
         folders, allowedTools: ['web_search'], mcp
       })
     } catch {
@@ -206,7 +211,7 @@ export function createCoordinator(db: Database.Database, deps: CoreDeps, notify:
       return finished
     }
     const current: ActiveRun = {
-      dispatch, workspaceId, handle, canRetry, skipSummary: false, replyLength: 0, stopping: null, mcpToken: mcp?.token ?? null
+      dispatch, workspaceId, session, handle, canRetry, skipSummary: false, replyLength: 0, stopping: null, mcpToken: mcp?.token ?? null
     }
     active.set(run.conversationId, current)
     current.output = consume(current)
@@ -315,8 +320,8 @@ export function createCoordinator(db: Database.Database, deps: CoreDeps, notify:
   }
 
   function updateSteps(run: Dispatch['run'], steps: Step[]) {
-    requireActiveRun(run)
-    const change = events.save(run, { type: 'steps', steps })
+    const current = requireActiveRun(run)
+    const change = events.save(run, current.session, { type: 'steps', steps })
     if (change) notify(change)
   }
 
@@ -359,7 +364,7 @@ export function createCoordinator(db: Database.Database, deps: CoreDeps, notify:
       if (!token) return undefined
       const current = Array.from(active.values()).find(entry => entry.mcpToken === token)
       return current && {
-        run: current.dispatch.run, workspaceId: current.workspaceId, workItemId: current.dispatch.workItemId
+        run: current.dispatch.run, reads: current.session.reads, workspaceId: current.workspaceId, workItemId: current.dispatch.workItemId
       }
     },
     close() {

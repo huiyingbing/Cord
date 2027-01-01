@@ -92,6 +92,10 @@ export class FakeRun implements EngineRun {
     this.end()
   }
 
+  compact(): void {
+    this.emit({ type: 'compacted' })
+  }
+
   stop(): Promise<void> {
     this.stopRequested = true
     return new Promise((r) => (this.exited = r))
@@ -196,6 +200,23 @@ export async function callTool(core: CoreApi, run: FakeRun, name: string, args: 
 export function toolFailed(reply: { status: number; body: unknown }): boolean {
   const body = reply.body as { error?: unknown; result?: { isError?: boolean } } | null
   return reply.status !== 200 || !!body?.error || body?.result?.isError === true
+}
+
+export function toolText(reply: { status: number; body: unknown }): string {
+  const body = reply.body as { result?: { content?: { text: string }[] } } | null
+  return (body?.result?.content ?? []).map((c) => c.text).join('\n')
+}
+
+export function rows(text: string): Record<string, unknown>[] {
+  return text.split('\n').filter((line) => line.startsWith('{')).map((line) => JSON.parse(line) as Record<string, unknown>)
+}
+
+export function inDirectory(input: EngineInput, id: string): { id?: string; planId?: string; name: string; deadline?: string; unfinished?: number; read: 'no' | 'yes' | 'changed' } | undefined {
+  for (const line of input.cordInstructions.split('\n')) {
+    if (!line.startsWith('{') || !line.includes(`"${id}"`)) continue
+    const row = JSON.parse(line) as { id?: string; planId?: string; name: string; read: 'no' | 'yes' | 'changed' }
+    if (row.id === id || row.planId === id) return row
+  }
 }
 
 export function refTo(text: string, path: string, from = 0): FileRef {

@@ -2,6 +2,7 @@ import type Database from 'better-sqlite3'
 import type { Run } from '../../contracts/conversation.js'
 import type { CoreChange } from '../../contracts/core.js'
 import type { EngineEvent } from '../../contracts/engine.js'
+import type { SessionContext } from './session-context.js'
 import { createFileChangeWriter } from './file-changes.js'
 
 type OutputEvent = Exclude<EngineEvent, { type: 'turn_end' | 'error' | 'session_lost' | 'text_delta' }>
@@ -18,9 +19,11 @@ export function createEventStore(db: Database.Database) {
     if (!append.run(text, id).changes) return null
     return { entity: 'message', id, conversationId, append: { at, text } }
   }
+  const clearReads = db.prepare("UPDATE engine_session SET reads = '[]' WHERE conversationId = ? AND engine = ?")
   const saveSession = db.prepare(`
     INSERT INTO engine_session (conversationId, engine, sessionId) VALUES (?, ?, ?)
-    ON CONFLICT (conversationId, engine) DO UPDATE SET sessionId = excluded.sessionId
+    ON CONFLICT (conversationId, engine) DO UPDATE SET sessionId = excluded.sessionId, rulesHash = NULL, reads = '[]'
+    WHERE engine_session.sessionId <> excluded.sessionId
   `)
   const rememberSession = db.transaction((run: Run, sessionId: string) => {
     saveSession.run(run.conversationId, run.engine, sessionId)
@@ -36,7 +39,7 @@ export function createEventStore(db: Database.Database) {
     ON CONFLICT (runId, requestId) DO NOTHING
   `)
 
-  function save(run: Run, event: OutputEvent): CoreChange | null {
+  function save(run: Run, session: SessionContext, event: OutputEvent): CoreChange | null {
     switch (event.type) {
       case 'file_changes':
         saveFiles(run.id, event.changes)
@@ -46,7 +49,13 @@ export function createEventStore(db: Database.Database) {
         break
       case 'session':
         rememberSession(run, event.sessionId)
+        if (session.sessionId !== null && session.sessionId !== event.sessionId) session.reads.clear()
+        session.sessionId = event.sessionId
         break
+      case 'compacted':
+        clearReads.run(run.conversationId, run.engine)
+        session.reads.clear()
+        return null
       case 'tool_start':
         startTool.run(run.id, event.toolCallId, event.name, event.summary)
         break

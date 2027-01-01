@@ -47,10 +47,11 @@ export function claudeArgs(input: EngineInput, sessionId: string, resume: boolea
     '--permission-mode', input.approvalMode,
     '--model', input.model
   ]
+  if (input.cordRules) args.push('--append-system-prompt', input.cordRules)
   if (input.effort) args.push('--effort', input.effort)
   for (const folder of input.folders.slice(1)) args.push('--add-dir', folder)
   if (input.mcp) {
-    args.push('--mcp-config', JSON.stringify({ mcpServers: { cord: { type: 'http', url: input.mcp.url, headers: { Authorization: 'Bearer ${CORD_TOKEN}' } } } }))
+    args.push('--mcp-config', JSON.stringify({ mcpServers: { cord: { type: 'http', alwaysLoad: true, url: input.mcp.url, headers: { Authorization: 'Bearer ${CORD_TOKEN}' } } } }))
     args.push('--allowedTools', 'mcp__cord')
   }
   args.push(resume ? '--resume' : '--session-id', sessionId)

@@ -6,6 +6,7 @@ import type { WorkspaceRecord } from '../../contracts/workspace.js'
 import { authorNames, recordDate } from '../data/signatures.js'
 import { keepAdded } from './note-text.js'
 import { latestPlan } from './plan-replacement.js'
+import { ownEdit, type LookupTarget } from './session-context.js'
 
 type Author = EngineId | 'assistant'
 
@@ -52,7 +53,7 @@ export function saveWorkspaceRecord(db: Database.Database, workspaceId: string, 
 }
 
 export function createRecordStore(db: Database.Database, deps: CoreDeps, notify: (change: CoreChange) => void) {
-  function add(target: { workspaceId: string } | { planId: string }, text: string, author: Author, itemId: string | null) {
+  function add(target: LookupTarget, text: string, author: Author, itemId: string | null) {
     const changed = db.transaction(() => {
       let workspaceId: string
       const now = deps.now()
@@ -60,8 +61,10 @@ export function createRecordStore(db: Database.Database, deps: CoreDeps, notify:
         const plan = latestPlan(db, target.planId)
         if (plan.workspaceId === null && plan.status !== 'open') throw new Error('CORE_PLAN_NOT_FOUND')
         if (plan.workspaceId === null) {
-          db.prepare('UPDATE plan SET record = ? WHERE id = ?').run(append(plan.record, null), plan.id)
-          return null
+          return ownEdit(db, { planId: plan.id }, () => {
+            db.prepare('UPDATE plan SET record = ? WHERE id = ?').run(append(plan.record, null), plan.id)
+            return null
+          })
         }
         workspaceId = plan.workspaceId
       } else {
@@ -75,10 +78,13 @@ export function createRecordStore(db: Database.Database, deps: CoreDeps, notify:
         'SELECT title FROM work_item WHERE id = ? AND workspaceId = ?'
       ).pluck().get(itemId, workspaceId) as string | undefined
       if (title === undefined) throw new Error('CORE_WORK_ITEM_NOT_FOUND')
-      saveWorkspaceRecord(db, workspaceId, append(previous, title), now)
-      return workspaceId
+      return ownEdit(db, author === 'assistant' ? { workspaceId } : null, () => {
+        saveWorkspaceRecord(db, workspaceId, append(previous, title), now)
+        return workspaceId
+      })
     }).immediate()
-    if (changed !== null) notify({ entity: 'workspace_record', id: changed })
+    if (changed.result !== null) notify({ entity: 'workspace_record', id: changed.result })
+    return changed.change
   }
 
   const api = {

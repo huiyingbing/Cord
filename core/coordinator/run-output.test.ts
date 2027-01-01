@@ -219,11 +219,13 @@ it('revokes access to steps and memory on completion and scopes the new token to
   const list = await core.handleMcp(token, { jsonrpc: '2.0', id: 1, method: 'tools/list' })
   const { result } = list.body as { result: { tools: { name: string }[] } }
   expect(result.tools.map(tool => tool.name).sort()).toEqual([
-    'add_to_record', 'propose_plan', 'remember_user', 'send_to_work_item', 'set_due_date', 'update_steps'
+    'add_to_record', 'find_work_items', 'propose_plan', 'read_messages', 'read_workspace',
+    'remember_user', 'search_history', 'send_to_work_item', 'set_due_date', 'update_steps'
   ])
   first.finish()
   await waitFor(() => core.getConversationView(id).runs[0]?.status === 'completed')
   expect((await callTool(core, first, 'remember_user', { text: 'Late update' })).status).toBe(401)
+  expect((await callTool(core, first, 'search_history', { query: 'Start' })).status).toBe(401)
   expect(core.getMemory().text).toBe('')
   core.sendMessage(id, 'Continue')
   expect(assistant.last.input.mcp!.token).not.toBe(token)
@@ -311,7 +313,7 @@ it('summarizes a turn with only steps, clears steps after ask_user and skips sum
 it('trims steps, counts code points, rejects a supplied run ID and preserves plan approval rules', async () => {
   const text = '𠮷'.repeat(200) // Chinese on purpose: The step limit counts each supplementary Chinese character once.
   const run = engine.last
-  expect(run.input.cordInstructions).toMatch(/plan mode.*approval/i)
+  expect(run.input.cordRules).toMatch(/plan mode.*approval/i)
   expect(toolFailed(await callTool(core, run, 'update_steps', { steps: [{ text: ' ' + text + ' ', status: 'done' }] }))).toBe(false)
   expect(toolFailed(await callTool(core, run, 'update_steps', { runId: run.input.runId, steps }))).toBe(true)
   expect(view().steps).toEqual([{ text, status: 'done' }])

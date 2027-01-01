@@ -12,7 +12,7 @@ import { AsyncQueue } from './queue.js'
 import { markAsks } from './asks.js'
 
 const base: EngineInput = {
-  runId: 'r', sessionId: null, prompt: 'Any good food nearby?', cordInstructions: '', handoff: null, customInstructions: '', memory: '',
+  runId: 'r', sessionId: null, prompt: 'Any good food nearby?', cordRules: '', rulesUpdated: false, cordInstructions: '', handoff: null, customInstructions: '', memory: '',
   workspaceRecord: '', model: 'm', effort: null, folders: [], allowedTools: [], approvalMode: 'ask', mcp: null
 }
 
@@ -28,6 +28,13 @@ describe('composePrompt', () => {
     expect(p).toContain(`<workspace_record>\n${record}\n</workspace_record>`)
     expect(p).toContain('<handoff>\nLeaning toward B')
     expect(p.endsWith('<user_message>\nAny good food nearby?\n</user_message>')).toBe(true)
+  })
+  it('leaves the fixed rules out of the message, unless an older conversation has to be told about new ones', () => {
+    const input = { ...base, cordRules: 'Do only what the user asks.', cordInstructions: 'Today is Friday.' }
+    expect(composePrompt(input)).not.toContain('Do only what the user asks.')
+    const p = composePrompt({ ...input, rulesUpdated: true })
+    expect(p).toMatch(/^<cord_rules>\n.*replace any earlier Cord rules.*\nDo only what the user asks\.\n<\/cord_rules>\n\n<cord_instructions>\nToday is Friday\./)
+    expect(composePrompt({ ...base, rulesUpdated: true })).toBe('Any good food nearby?')
   })
 })
 

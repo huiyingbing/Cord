@@ -7,7 +7,7 @@ import Database from 'better-sqlite3'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { CORE_DB_FILENAME } from '../../contracts/core.js'
 import { INITIAL_WORK_DEFAULTS } from '../../contracts/conversation.js'
-import { callTool, FakeEngine, fakeDeps, nameLine } from '../../tests/acceptance/helpers.js'
+import { callTool, FakeEngine, fakeDeps, inDirectory, nameLine, toolText, waitFor } from '../../tests/acceptance/helpers.js'
 import { createCore } from '../index.js'
 import { initializeDatabase, migrations, readSchemaVersion } from './database.js'
 
@@ -22,6 +22,63 @@ describe('database initialization', () => {
 
   afterEach(() => {
     rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('resumes v20 sessions with unread projects and resends rules until each session completes', async () => {
+    const old = new Database(file)
+    try {
+      initializeDatabase(old, migrations.slice(0, 20))
+      old.exec(`
+        INSERT INTO workspace (id,name,folder,goal,deliverTo,format,createdAt)
+          VALUES ('w','Admissions','/test','','','',1);
+        INSERT INTO workspace_record (workspaceId,text,updatedAt) VALUES ('w','Keep the original brief',2);
+        INSERT INTO work_item (id,workspaceId,title,description,position,engine,model,priority,createdAt,approvalMode)
+          VALUES ('i','w','Report','',0,'codex','A','medium',2,'ask');
+        INSERT INTO conversation VALUES ('item','work_item','{}',3,'i'),
+          ('main','assistant','{"engine":"codex","model":"A","effort":null,"approvalMode":"ask"}',3,NULL);
+        INSERT INTO engine_session VALUES ('main','codex','previous-main'),('item','codex','previous-item');
+        INSERT INTO run (id,conversationId,engine,model,approvalMode,attempt,status,startedAt,endedAt,hasSession)
+          VALUES ('r','main','codex','A','ask',1,'completed',4,5,1);
+        INSERT INTO message (id,conversationId,author,text,createdAt,runId)
+          VALUES ('answer','main','agent','I have read the brief',4,'r');
+        INSERT INTO plan (id,conversationId,runId,proposed,draft,createdAt,record)
+          VALUES ('pending','main','r','{"name":"Future","folder":"/test","goal":"","deliverTo":"","format":"","items":[]}',
+          '{"name":"Future","folder":"/test","goal":"","deliverTo":"","format":"","items":[]}',5,'A future brief');
+      `)
+    } finally {
+      old.close()
+    }
+    const deps = fakeDeps(dir)
+    const engine = deps.engines.codex as FakeEngine
+    const core = createCore(deps)
+    try {
+      for (const id of ['main', 'item']) {
+        core.sendMessage(id, 'Resume')
+        expect(engine.last.input).toMatchObject({ sessionId: 'previous-' + id, rulesUpdated: true })
+        if (id === 'main') {
+          expect(inDirectory(engine.last.input, 'w')?.read).toBe('no')
+          expect(inDirectory(engine.last.input, 'pending')?.read).toBe('no')
+          const result = await callTool(core, engine.last, 'read_workspace', { workspaceId: 'w' })
+          expect(toolText(result)).toContain('Keep the original brief')
+        } else {
+          expect(engine.last.input.workspaceRecord).toBe('Keep the original brief')
+        }
+        const previousRun = engine.last.input.runId
+        engine.last.fail('network')
+        await waitFor(() => engine.last.input.prompt === 'Resume' && engine.last.input.runId !== previousRun)
+        expect(engine.last.input.rulesUpdated).toBe(true)
+        if (id === 'main') expect(inDirectory(engine.last.input, 'w')?.read).toBe('no')
+        engine.last.finish()
+        await core.idle()
+        core.sendMessage(id, 'Ready')
+        expect(engine.last.input).toMatchObject({ sessionId: 'previous-' + id, rulesUpdated: false })
+        engine.last.finish()
+        await core.idle()
+      }
+      expect(core.schemaVersion()).toBe(21)
+    } finally {
+      core.close()
+    }
   })
 
   const oldTopic = { workspace: 'Admissions', workItem: 'Verify data', topic: 'Book tickets', userMessage: 'Buy a ticket' }
@@ -99,7 +156,7 @@ describe('database initialization', () => {
       expect(input.handoff).toBe(handoff)
       expect(input.cordInstructions.includes('里提到：')).toBe(handoff.includes('"topic"'))
       expect(input.cordInstructions.includes('recentConversation')).toBe(handoff.includes('"recentConversation"'))
-      expect(core.schemaVersion()).toBe(20)
+      expect(core.schemaVersion()).toBe(21)
     } finally {
       core.close()
     }
@@ -237,7 +294,7 @@ describe('database initialization', () => {
       expect(() => core.updateWorkspace('w', { ...config, name: 'Other' })).toThrow('CORE_NAME_TAKEN')
       expect(core.getSettings()).toMatchObject({ avatar: null, userName: 'Robin',
         workDefaults: { codex: { model: 'custom', effort: 'low' } } })
-      expect(core.schemaVersion()).toBe(20)
+      expect(core.schemaVersion()).toBe(21)
     } finally {
       core.close()
     }
@@ -418,7 +475,7 @@ describe('database initialization', () => {
         { id: 'a', title: 'Draft', start: null, due: '2026-12-12', status: 'done' },
         { id: 'b', title: 'Review', start: null, due: null, dependsOn: ['a'] }
       ])
-      expect(core.schemaVersion()).toBe(20)
+      expect(core.schemaVersion()).toBe(21)
       const plans = core.getConversationView('c').plans
       const plan = plans[0]!
       expect(plan.proposed).toEqual({ ...proposed, items: [{ ...first, start: null }, { ...second, start: null }] })
@@ -454,7 +511,7 @@ describe('database initialization', () => {
     }
     const core = createCore(fakeDeps(dir))
     try {
-      expect(core.schemaVersion()).toBe(20)
+      expect(core.schemaVersion()).toBe(21)
       expect(core.getConversationView('c')).toMatchObject({
         conversation: { kind: 'assistant', workItemId: null },
         messages: [{ id: 'u' }, { id: 'a' }, { author: 'assistant', text: 'Workspace created' }],
@@ -491,7 +548,7 @@ describe('database initialization', () => {
     }
     const core = createCore(fakeDeps(dir))
     try {
-      expect(core.schemaVersion()).toBe(20)
+      expect(core.schemaVersion()).toBe(21)
       expect(core.getConversationView('c')).toMatchObject({ artifacts: [], sentQuestions: [], runs: [] })
       expect(core.enterWorkItem('i').id).toBe('c')
       core.enterWorkItem('i')
@@ -526,7 +583,7 @@ describe('database initialization', () => {
         { id: 'u', text: 'Earlier', delivery: 'sent', files: [] },
         { id: 'q', text: 'Queued', delivery: 'queued', files: [] }
       ])
-      expect(core.schemaVersion()).toBe(20)
+      expect(core.schemaVersion()).toBe(21)
       expect(core.sendMessage('c', 'Continue', [])).toMatchObject({ files: [], delivery: 'sent' })
       expect((deps.engines.codex as FakeEngine).last.input.prompt).toBe('Queued\n\nContinue')
     } finally {
@@ -562,7 +619,7 @@ describe('database initialization', () => {
       const day = `${date.getMonth() + 1}/${date.getDate()}`
       const text = `Budget of 20,000record.signature{who=Codex,title=Draft,date=${day}}\nTax includedrecord.signatureNoItem{who=Codex,date=${day}}\nIn person`
       expect(core.getWorkspaceRecord('w')).toEqual({ workspaceId: 'w', text, updatedAt: 7 })
-      expect(core.schemaVersion()).toBe(20)
+      expect(core.schemaVersion()).toBe(21)
       core.setWorkspaceRecord('w', text.replace('20,000', '30,000'))
       const config = core.getWorkspaceConfig('w')
       config.items.shift()
@@ -591,7 +648,7 @@ describe('database initialization', () => {
     const core = createCore(fakeDeps(dir))
     try {
       expect(core.getSettings()).toMatchObject({ userName: '', workDefaults: INITIAL_WORK_DEFAULTS })
-      expect(core.schemaVersion()).toBe(20)
+      expect(core.schemaVersion()).toBe(21)
       expect(core.getWorkspace('w').items).toMatchObject([
         { id: 'a', model: 'legacy', effort: 'low' }, { id: 'b', model: 'opus', effort: null }
       ])

@@ -58,6 +58,8 @@ export const EngineInput = z.object({
   runId: z.string().min(1),
   sessionId: z.string().min(1).nullable(),
   prompt: z.string(),
+  cordRules: z.string(),
+  rulesUpdated: z.boolean(),
   cordInstructions: z.string(),
   handoff: z.string().nullable(),
   customInstructions: z.string(),
@@ -127,7 +129,8 @@ export const EngineEvent = z.discriminatedUnion('type', [
   z.object({ type: z.literal('rate_limit'), windows: z.array(QuotaWindow) }),
   z.object({ type: z.literal('turn_end'), reason: z.enum(['completed', 'stopped']) }),
   z.object({ type: z.literal('error'), kind: EngineErrorKind, message: z.string() }),
-  z.object({ type: z.literal('session_lost') })
+  z.object({ type: z.literal('session_lost') }),
+  z.object({ type: z.literal('compacted') })
 ])
 export type EngineEvent = z.infer<typeof EngineEvent>
 

@@ -448,11 +448,14 @@ it('uses current context for merged messages and signs notes with the running en
   expect(first.input.handoff).toContain('Admissions')
   expect(first.input.handoff).toContain('Summarize the data')
   expect(first.input.handoff).not.toContain('Begin now')
-  for (const value of ['Report', 'Summarize the data', 'Analyze registrations', 'Principal', 'add_to_record', 'remember_user']) {
+  for (const value of ['Report', 'Summarize the data', 'Analyze registrations', 'Principal']) {
     expect(first.input.cordInstructions).toContain(value)
   }
   expect(first.input.cordInstructions).toContain(otherId)
-  expect(first.input.cordInstructions).toContain('set_due_date')
+  for (const tool of ['add_to_record', 'remember_user', 'set_due_date']) {
+    expect(first.input.cordRules).toContain(tool)
+    expect(first.input.cordInstructions).not.toContain(tool)
+  }
   core.sendMessage(id, 'Budget')
   core.sendMessage(id, '30,000')
   core.updateWorkItem(itemId, { title: 'New report', engine: 'claude_code', model: 'claude_code-model-b' })

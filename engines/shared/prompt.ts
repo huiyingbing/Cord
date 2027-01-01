@@ -5,6 +5,7 @@ export function composePrompt(input: EngineInput): string {
   const add = (title: string, body: string) => {
     if (body.trim()) parts.push(`<${title}>\n${body.trim()}\n</${title}>`)
   }
+  if (input.rulesUpdated && input.cordRules.trim()) add('cord_rules', `These rules replace any earlier Cord rules in this conversation.\n${input.cordRules}`)
   add('cord_instructions', input.cordInstructions)
   add('custom_instructions', input.customInstructions)
   add('user_memory', input.memory)
