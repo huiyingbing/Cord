@@ -18,7 +18,7 @@ import type { createHistoryLookup } from '../data/history.js'
 import { advanceRead, type LookupTarget, type ReadVersions, type Version } from '../db/session-context.js'
 import type { createWorkspaceLookup } from '../db/workspace-lookup.js'
 import { PlanHasWorkspaceError } from '../db/plan-replacement.js'
-import { nonBlank, proposal, type Proposal } from './proposal.js'
+import { nonBlank, proposal, type Proposal, recordSentence } from './proposal.js'
 
 export function createMcpAccess(url: string | null): McpAccess | null {
   return url === null ? null : { url, token: randomBytes(32).toString('base64url') }
@@ -57,7 +57,8 @@ function tool(name: string, description: string, schema: z.ZodType) {
   return { name, description, inputSchema: z.toJSONSchema(schema, { io: 'input' }) }
 }
 
-const assistantRecord = sentence.extend({ workspaceId: nonBlank.optional(), planId: nonBlank.optional() })
+const itemRecord = z.strictObject({ text: recordSentence })
+const assistantRecord = itemRecord.extend({ workspaceId: nonBlank.optional(), planId: nonBlank.optional() })
   .refine(({ workspaceId, planId }) => (workspaceId === undefined) !== (planId === undefined),
     'Provide exactly one of workspaceId or planId.')
 const readWorkspace = z.strictObject({
@@ -99,7 +100,7 @@ const assistantTools = [
 ]
 const itemTools = [
   dueTool, stepsTool,
-  tool('add_to_record', recordDescription, sentence),
+  tool('add_to_record', recordDescription, itemRecord),
   tool('remember_user', itemRememberDescription, sentence),
   tool('update_progress', progressDescription, progress),
   tool('submit_artifact', artifactDescription, artifact),
@@ -216,7 +217,7 @@ async function callTool(actions: Actions, { run, reads, workspaceId, workItemId 
         advanceRead(reads, change)
         if (planId !== undefined) return toolResult('Record updated.')
       } else {
-        const input = sentence.safeParse(args)
+        const input = itemRecord.safeParse(args)
         if (!input.success) return invalid(input.error)
         actions.addToRecord({ workspaceId }, input.data.text, run.engine, workItemId)
       }

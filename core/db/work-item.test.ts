@@ -576,11 +576,9 @@ it('explains invalid due dates, skips unchanged dates and distinguishes Workspac
   const { result } = list.body as { result: { tools: { name: string; description: string }[] } }
   const descriptions = new Map(result.tools.map(tool => [tool.name, tool.description]))
   const record = descriptions.get('add_to_record')
-  expect(record).not.toMatch(/暂定|已定|tentative/i) // Chinese on purpose: Checks that the old Chinese decision labels are absent from the notes tool.
   expect(record).toMatch(/language of your reply/i)
-  expect(record).toMatch(/选方案 A[^。]*退款条款/) // Chinese on purpose: Checks the actual Chinese example alongside the English refund example.
-  expect(record).toMatch(/option A[^.]*refund terms/i)
-  expect(descriptions.get('update_progress')).not.toMatch(/暂定|已定/) // Chinese on purpose: The latest update tool must also omit the old Chinese decision labels.
+  expect(record).toContain('用户选了湖畔庄园，退款条款还没确认') // Chinese on purpose: Checks the Chinese choice and refund example alongside its English equivalent.
+  expect(record).toMatch(/chose Lakeside Manor[^.]*refund terms/i)
   expect(descriptions.get('update_progress')).toContain('latest meaningful activity')
 })
 

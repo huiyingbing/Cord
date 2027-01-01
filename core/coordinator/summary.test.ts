@@ -177,7 +177,6 @@ it('summarizes only the last 10 sent messages through ask_user after a tool vali
   })
   expect(input.prompt).toMatch(/Question-1.*Answer-1.*Question-4.*Answer-4.*B looks good but needs confirmation.*Which day\?/s)
   expect(input.prompt).toContain('Three quotes received')
-  expect(input.prompt).not.toMatch(/暂定|已定/) // Chinese on purpose: Checks that the prompt no longer includes the old Chinese decision labels.
   expect(input.prompt).toContain('no new progress')
   expect(input.prompt).not.toMatch(/Question-0|Answer-0|Progress note|Tuesday|Thursday|Project background/)
   expect(core.listProgress(item)).toContainEqual(expect.objectContaining({

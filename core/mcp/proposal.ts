@@ -6,6 +6,7 @@ import { autoFolder, Priority, type EngineContext, type PlanConfig } from '../..
 import { localDate } from '../assistant/instructions.js'
 
 export const nonBlank = z.string().min(1).regex(/\S/, 'Include at least one non-whitespace character.').trim()
+export const recordSentence = nonBlank.describe('One sentence entirely in the language of your reply this turn, keeping names and filenames verbatim.')
 
 const proposedItem = z.strictObject({
   due: z.iso.date().optional(),
@@ -20,7 +21,7 @@ const proposedItem = z.strictObject({
 
 export const proposal = z.strictObject({
   replaces: nonBlank.optional().describe('The planId of the pending new Workspace card to replace.'),
-  record: z.array(nonBlank).optional().describe('New Workspace only. One sentence per entry, without signatures.'),
+  record: z.array(recordSentence).optional().describe('New Workspace only. Omit signatures.'),
   workspaceId: z.string().min(1).optional().describe('Only for adding items to an existing workspace.'),
   name: z.string().trim().optional().describe('Required for a new workspace.'),
   goal: z.string().default(''),

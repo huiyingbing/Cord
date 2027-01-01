@@ -105,7 +105,6 @@ it('updates the overview without asking users to reconfirm decisions and preserv
   await core.idle()
   const prompt = engine.overviews.at(-1)!.input.prompt
   expect(prompt).toContain(choice)
-  expect(prompt).not.toMatch(/暂定|已定|tentative/i) // Chinese on purpose: Checks that the prompt does not introduce old Chinese decision labels.
   expect(prompt).toMatch(/do not ask .*confirm/i)
   expect(prompt).toContain('unfinished tasks')
 

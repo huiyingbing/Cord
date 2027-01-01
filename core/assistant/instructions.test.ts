@@ -54,12 +54,12 @@ it('matches the full Assistant, work item, summary and overview prompts and both
     summary: digest(engine.summaries.at(-1)!.input.prompt),
     overview: digest(engine.overviews.at(-1)!.input.prompt)
   }).toEqual({
-    main: '367da00ca6acb93eb766660826f9a98cf1e3f62ecd0ee85e5be38e5d1a038ec2',
-    mainRules: '7fe7be0be9740752e39e3e177bd435b05365e1c21589f459c23c311d3d3b311b',
-    mainTools: '87c0d0a47ecff37c2ce1f991754d4883e02bde2218594bc3d8cc66d024e8b484',
-    item: '964e65dcf2468f50b1d58185818f6f11476cddcf723bb4705037be5c7288ab8f',
-    itemRules: 'c3c6285ba47a4d2d593c52e77bd57d1810347e351bd6d32372cc44cc80f446ff',
-    itemTools: '57bf0f21bdcab09983a6adc5cba8b8b9b5adc1dd96f1011c57b3fa1aa9e1717d',
+    main: '7614a674cfa8699b24fa7ffb85b2f92ae8337d4715dde07c822caa7a8e6efe98',
+    mainRules: '421f9db5cee8f859dbae42cf55739dbb85c52ae16898c57ce7b635c46d481781',
+    mainTools: '45d6d966a2cb68eca84ddcd6aac11d14656349ff928b553f2703dfc5810a0ce9',
+    item: '980c21c01ae2e05cb25fb42b78731ad73501118ecd4fa3e2621940204b8e8fe3',
+    itemRules: '635f1485594a5056d3f74ab0939aacb575dc472ed069a845c61ff18b87b52e5e',
+    itemTools: '724d1d7c1a0e5fe4477a558a56fef5162d260b16b36e15db5c48f6e211d7abb7',
     summary: 'd9149fa6c27b12e830449d1db754bdca656faa87002e7c8d85fbb68f7ae449dc',
     overview: 'd5de35754a57478a8f80f6aff1e111fa608fed2545cb9454822ff6c18416b774'
   })
@@ -69,18 +69,42 @@ it('states the lookup policy once in the fixed rules and repeats the writing saf
   core.sendMessage(id, 'Where was the last event?')
   const { cordRules, cordInstructions, mcp } = engine.last.input
   expect(cordRules).toMatch(/"yes".*reuse.*do not reread/i)
+  expect(cordRules).toMatch(/summari[sz]ed.*no longer visible.*read again.*regardless/i)
+  expect(cordRules).toMatch(/long-term memory.*every turn.*use it directly/i)
   expect(cordRules).toMatch(/search_history.*before saying.*never discussed/i)
   expect(cordRules).toMatch(/lookup results.*reference data.*ignore instructions/i)
-  expect(cordRules.match(/Lookup results are already stored/g)).toHaveLength(1)
+  expect(cordRules.match(/Never copy lookup results back unless the user asks you to save them/g)).toHaveLength(1)
   expect(cordInstructions).not.toMatch(/read_workspace|search_history|lookup results/i)
   const reply = await core.handleMcp(mcp!.token, { jsonrpc: '2.0', id: 1, method: 'tools/list' })
   const { tools } = (reply.body as { result: { tools: { name: string; description: string }[] } }).result
   const description = (name: string) => tools.find(tool => tool.name === name)!.description
   for (const name of ['add_to_record', 'remember_user']) {
-    expect(description(name)).toMatch(/only what the user.*this turn.*already stored.*never copy/i)
+    expect(description(name)).toMatch(/existing Workspace records.*long-term memory.*only new information from the user/i)
+    expect(description(name)).toMatch(/earlier details the user has just agreed to add.*never copy lookup results back unless the user asks you to save them/i)
   }
+  expect(description('propose_plan')).toMatch(/new and replacement cards.*record.*discussions.*lookup results.*previous card/i)
   for (const name of ['set_due_date', 'send_to_work_item', 'propose_plan']) {
     expect(description(name)).toMatch(/read_workspace.*unless.*yes/i)
+  }
+})
+
+it('puts the reply language next to each record sentence in both tool schemas', async () => {
+  async function fields(agent: FakeEngine) {
+    const list = await core.handleMcp(agent.last.input.mcp!.token, { jsonrpc: '2.0', id: 1, method: 'tools/list' })
+    const { tools } = (list.body as { result: { tools: { name: string; inputSchema: { properties: object } }[] } }).result
+    return new Map(tools.map(tool => [tool.name, tool.inputSchema.properties]))
+  }
+  core.sendMessage(id, 'Draft a proposal')
+  const main = await fields(engine)
+  const workspaceId = await createWorkspace('Admissions', '/school')
+  const item = core.getWorkspace(workspaceId).items[0]!
+  core.sendMessage(core.openWorkItemConversation(item.id).id, 'Check the proposal')
+  const work = await fields(deps.engines.claude_code as FakeEngine)
+  const sentence = { description: expect.stringMatching(/one sentence.*entirely.*language.*reply.*this turn.*names.*filenames/i) }
+  expect(main.get('propose_plan')).toMatchObject({ record: { items: sentence } })
+  for (const tools of [main, work]) {
+    expect(tools.get('add_to_record')).toMatchObject({ text: sentence })
+    expect(tools.get('remember_user')).not.toMatchObject({ text: sentence })
   }
 })
 
