@@ -1,7 +1,7 @@
 {
   "name": "cord",
   "productName": "Cord",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "private": true,
   "license": "Apache-2.0",
   "description": "Local Mac app for getting multi-step work done with Codex and Claude Code",
