@@ -221,6 +221,17 @@ describe('where the message list rests', () => {
     expect(files.scrollTop).toBe(1000)
   })
 
+  it('leaves the view alone after the user opens a changed file at the bottom', () => {
+    const el = list(3000, [], 0)
+    const { draw, stick } = opened(el)
+    const { scrollTop } = el
+    el.before += 240
+    stick.scrolled(el)
+    el.before += 500
+    draw()
+    expect(el.scrollTop).toBe(scrollTop)
+  })
+
   it('sending a message jumps to the latest', () => {
     const el = list(3000, [160], 0)
     const { draw, scroll, stick } = opened(el)

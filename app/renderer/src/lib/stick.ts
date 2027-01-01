@@ -61,7 +61,13 @@ export function createStick() {
       rest(el)
     },
     scrolled(el: HTMLElement): void {
-      if (at !== 'free' && (same(el.scrollTop, put.top) || byBrowser(el))) return
+      if (at !== 'free') {
+        if (byBrowser(el)) return
+        if (same(el.scrollTop, put.top)) {
+          if (at === 'end' && !nearEnd(el)) at = 'free'
+          return
+        }
+      }
       at = nearEnd(el) ? 'end' : 'free'
     }
   }
