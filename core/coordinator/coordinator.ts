@@ -135,7 +135,7 @@ export function createCoordinator(db: Database.Database, deps: CoreDeps, notify:
         if (active.get(run.conversationId) !== current) return
         if (current.stopping) {
           if (event.type === 'turn_end' || event.type === 'error' || event.type === 'session_lost') break
-          if (event.type !== 'file_changes') continue
+          if (event.type !== 'file_changes' && event.type !== 'compacted') continue
         }
         if (event.type === 'session_lost') {
           current.mcpToken = null

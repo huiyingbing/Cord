@@ -56,6 +56,7 @@ export async function verifyBackup(path: string, scratch: string, restoring: boo
         initializeDatabase(db)
         checkDatabase(db, migrations.length)
       }
+      if (restoring) db.exec("UPDATE engine_session SET reads = '[]' WHERE reads <> '[]'")
       copies = matchArtifacts(db, manifest)
     } finally {
       db.close()

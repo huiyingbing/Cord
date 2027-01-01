@@ -163,6 +163,32 @@ it('forgets committed reads on compaction even when interrupted and discards unf
   expect(inDirectory(next.input, workspaceId)?.read).toBe('no')
 })
 
+it('forgets reads on late compaction but ignores other output after a stop', async () => {
+  start()
+  await ask('read_workspace', { workspaceId })
+  await finish()
+  const run = start()
+  expect(inDirectory(run.input, workspaceId)?.read).toBe('yes')
+  run.text('Before stop')
+  await waitFor(() => core.getConversationView(main).messages.at(-1)?.text === 'Before stop')
+  const stopped = core.stopRun(main)
+  run.text('After stop')
+  run.compact()
+  run.emit({ type: 'session', sessionId: 'late' })
+  run.emit({ type: 'steps', steps: [{ text: 'Too late', status: 'in_progress' }] })
+  run.emit({ type: 'tool_start', toolCallId: 'late', name: 'search', summary: 'Too late' })
+  run.exit()
+  await stopped
+  const view = core.getConversationView(main)
+  expect(view.runs.at(-1)?.status).toBe('stopped')
+  expect(view.messages.at(-1)?.text).toBe('Before stop')
+  expect(view.steps).toEqual([])
+  expect(view.tools).toEqual([])
+  const next = start().input
+  expect(next).toMatchObject({ sessionId: 'original', rulesUpdated: false })
+  expect(inDirectory(next, workspaceId)?.read).toBe('no')
+})
+
 it('starts with no reads or rule updates when a Claude session exceeds its context', async () => {
   engine = deps.engines.claude_code as FakeEngine
   core.updateConversationConfig(main, { engine: 'claude_code', model: 'B' })
@@ -220,6 +246,48 @@ it('uses the latest replacement or its created Workspace as the actual read and 
   expect(inDirectory(input, created)?.read).toBe('yes')
   expect(inDirectory(input, replacement.id)).toBeUndefined()
   expect(inDirectory(input, original.id)).toBeUndefined()
+})
+
+it.each([
+  { newerRecord: ['South hall'], edited: 'older', expected: 'yes' },
+  { newerRecord: ['South hall'], edited: 'newer', expected: 'no' },
+  { newerRecord: [], edited: 'older', expected: 'no' },
+  { newerRecord: [], edited: 'newer', expected: 'yes' }
+])('uses the actual source of inherited notes when the $edited card changed and the newer record is $newerRecord', async ({ newerRecord, edited, expected }) => {
+  const items = [{ title: 'Book a room', engine: 'codex' }]
+  start()
+  await ask('propose_plan', { name: 'Conference', items, record: ['North hall'] })
+  await ask('propose_plan', { name: 'Reception', items, record: newerRecord })
+  await finish()
+  const [older, newer] = core.getConversationView(main).plans
+  const changed = edited === 'older' ? older! : newer!
+  core.savePlanDraft(changed.id, { ...changed.draft, goal: 'Seat all guests' })
+  expect(inDirectory(start().input, changed.id)?.read).toBe('changed')
+  await ask('propose_plan', { name: 'Reception', replaces: older!.id, items, record: [] })
+  await finish()
+  const replacement = core.getConversationView(main).plans.at(-1)!
+  const input = start().input
+  expect(inDirectory(input, older!.id)).toBeUndefined()
+  expect(inDirectory(input, newer!.id)).toBeUndefined()
+  expect(inDirectory(input, replacement.id)?.read).toBe(expected)
+  const text = await ask('read_workspace', { planId: replacement.id })
+  expect(text).toContain(newerRecord.length ? 'South hall' : 'North hall')
+  expect(text).not.toContain(newerRecord.length ? 'North hall' : 'South hall')
+})
+
+it('counts a new card as read when the unseen card it supersedes had no notes', async () => {
+  const card = { name: 'Exhibition', items: [{ title: 'Design', engine: 'codex' }] }
+  start()
+  await ask('propose_plan', card)
+  await finish()
+  const original = core.getConversationView(main).plans[0]!
+  engine = deps.engines.claude_code as FakeEngine
+  core.updateConversationConfig(main, { engine: 'claude_code', model: 'B' })
+  expect(inDirectory(start().input, original.id)?.read).toBe('no')
+  await ask('propose_plan', card)
+  await finish()
+  const replacement = core.getConversationView(main).plans.at(-1)!
+  expect(inDirectory(start().input, replacement.id)?.read).toBe('yes')
 })
 
 it('rejects extra fields and invalid dates or counts in every lookup without recording a read', async () => {
@@ -284,7 +352,7 @@ it('breaks timestamp ties by message order across work item conversations in sco
 })
 
 it('keeps a target that fits even when most surrounding messages have to be omitted', async () => {
-  const original = 'Verbatim ' + 'a'.repeat(19_530)
+  const original = 'Verbatim ' + 'a'.repeat(MAX_LOOKUP_CHARS - 470)
   const db = new Database(join(deps.dataDir, CORE_DB_FILENAME))
   try {
     const insert = db.prepare(`
@@ -335,7 +403,7 @@ it('counts serialized escapes and keeps the requested original message before it
   expect(result.length).toBeLessThanOrEqual(MAX_LOOKUP_CHARS)
   const message = rows(result).find(r => r.messageId === messageId)!
   expect(message.from).toBe('assistant')
-  expect(String(message.text).length).toBeGreaterThan(10_000)
+  expect(String(message.text).length).toBeGreaterThan(MAX_LOOKUP_CHARS * 0.75)
   expect(original.startsWith(String(message.text))).toBe(true)
   expect(String(message.text)).not.toMatch(/[\ud800-\udfff]/u)
   expect(result).toMatch(/omitted|cut/i)

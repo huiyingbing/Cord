@@ -116,7 +116,7 @@ interface McpRun {
 
 interface Actions extends ReturnType<typeof createWorkspaceLookup>, ReturnType<typeof createHistoryLookup> {
   getRun(token: string): McpRun | undefined
-  propose(run: Run, input: Proposal): { planId: string; seen?: Version }
+  propose(run: Run, input: Proposal): { planId: string; seen?: Version; inherited?: Version }
   remember(text: string, author: 'assistant' | EngineId): void
   addToRecord(target: LookupTarget, text: string, author: 'assistant' | EngineId, itemId: string | null):
     (Version & { before: number }) | undefined
@@ -242,8 +242,8 @@ async function callTool(actions: Actions, { run, reads, workspaceId, workItemId 
     if (name === 'propose_plan' && workspaceId === null) {
       const plan = proposal.safeParse(args)
       if (!plan.success) return invalid(plan.error)
-      const { planId, seen } = actions.propose(run, plan.data)
-      if (seen) reads.set(seen.key, seen.version)
+      const { planId, seen, inherited } = actions.propose(run, plan.data)
+      if (seen && (!inherited || reads.get(inherited.key) === inherited.version)) reads.set(seen.key, seen.version)
       if (!plan.data.workspaceId) return toolResult(`Proposal saved. planId: ${planId}. The user must confirm the configuration.`)
       return toolResult('Proposal saved. The user must confirm the configuration.')
     }

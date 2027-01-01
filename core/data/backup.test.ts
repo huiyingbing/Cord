@@ -354,6 +354,45 @@ it('includes uncheckpointed WAL transactions in the copy saved before restore', 
   }
 })
 
+it('clears reads for every restored session without changing the source or the saved live copy', async () => {
+  const core = createCore(deps)
+  const main = core.openAssistantConversation({ engine: 'codex', model: 'A', effort: null, approvalMode: 'ask' })
+  const db = new Database(live)
+  let path: string
+  try {
+    const insert = db.prepare(`
+      INSERT INTO engine_session (conversationId, engine, sessionId, rulesHash, reads) VALUES (?, ?, ?, ?, ?)
+    `)
+    insert.run(main.id, 'codex', 'first', 'rules-a', '[["w:budget",1]]')
+    insert.run(main.id, 'claude_code', 'second', 'rules-b', '[["p:travel",2]]')
+    path = (await core.createBackup()).path
+    db.prepare('UPDATE engine_session SET reads = ? WHERE engine = ?').run('[["w:budget",3]]', 'codex')
+  } finally {
+    db.close()
+    core.close()
+  }
+  function sessions(file: string) {
+    const copy = new Database(file, { readonly: true })
+    try {
+      return copy.prepare('SELECT sessionId, rulesHash, reads FROM engine_session ORDER BY sessionId').all()
+    } finally {
+      copy.close()
+    }
+  }
+  const source = snapshot(path)
+  const { savedCopy } = await restore(path)
+  expect(snapshot(path)).toEqual(source)
+  expect(await inspectBackup(savedCopy!)).toMatchObject({ kind: 'before_restore' })
+  expect(sessions(join(savedCopy!, CORE_DB_FILENAME))).toEqual([
+    { sessionId: 'first', rulesHash: 'rules-a', reads: '[["w:budget",3]]' },
+    { sessionId: 'second', rulesHash: 'rules-b', reads: '[["p:travel",2]]' }
+  ])
+  expect(sessions(live)).toEqual([
+    { sessionId: 'first', rulesHash: 'rules-a', reads: '[]' },
+    { sessionId: 'second', rulesHash: 'rules-b', reads: '[]' }
+  ])
+})
+
 it.each(['before', 'during', 'after'])('reopens a consistent database when the process crashes %s the database switch', async point => {
   const path = await manual()
   leaveWal()

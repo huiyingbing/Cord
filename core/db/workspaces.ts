@@ -66,15 +66,13 @@ export function createWorkspaceStore(
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(id, run.conversationId, run.id, input.workspaceId ?? null, proposed, proposed, now, input.items.length,
         view ? JSON.stringify(view.items.map(item => item.effort)) : null, record)
-      if (!view) {
-        const expired = replacePendingPlans(db, run.conversationId, id, config.name, record, input.replaces)
-        for (const oldId of expired) changes.push({ entity: 'plan', id: oldId })
-      }
+      const replacement = view ? undefined : replacePendingPlans(db, run.conversationId, id, config.name, record, input.replaces)
+      for (const oldId of replacement?.expired ?? []) changes.push({ entity: 'plan', id: oldId })
       changes.push({ entity: 'plan', id })
       changes.push(insertUsage(db, deps, now, {
         event: 'plan_proposed', planId: id, items: input.items.length
       }, input.workspaceId))
-      return { planId: id, seen: view ? undefined : lookupVersion(db, { planId: id }) }
+      return { planId: id, seen: view ? undefined : lookupVersion(db, { planId: id }), inherited: replacement?.inherited }
     })
   }
 

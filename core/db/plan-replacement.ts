@@ -21,17 +21,18 @@ type Card = { id: string; name: string; draftName: string; record: string }
 
 const names = "json_extract(proposed, '$.name') AS name, json_extract(draft, '$.name') AS draftName"
 
-function replace(db: Database.Database, cards: Card[], next: Target) {
+function replace<T extends Card>(db: Database.Database, cards: T[], next: Target) {
   if (!cards.length) return
   const expire = db.prepare("UPDATE plan SET replacedBy = ?, record = '' WHERE id = ?")
-  let inherited = ''
+  let source: T | undefined
   for (const card of cards) {
-    if (card.record) inherited = card.record
+    if (card.record) source = card
     expire.run(next.id, card.id)
   }
-  if (next.status === 'open' && !next.record && inherited) {
-    db.prepare('UPDATE plan SET record = ? WHERE id = ?').run(inherited, next.id)
-    next.record = inherited
+  if (next.status === 'open' && !next.record && source) {
+    db.prepare('UPDATE plan SET record = ? WHERE id = ?').run(source.record, next.id)
+    next.record = source.record
+    return source
   }
 }
 
@@ -43,19 +44,22 @@ export class PlanHasWorkspaceError extends Error {
 
 export function replacePendingPlans(
   db: Database.Database, conversationId: string, id: string, name: string, record: string, replaces?: string
-): string[] {
+) {
   const target = replaces ? latestPlan(db, replaces) : null
   if (target && (target.workspaceId !== null || target.status !== 'open')) throw new PlanHasWorkspaceError(target.workspaceId)
   const key = workspaceNameKey(name)
-  const cards = db.prepare<[string, string], Card>(`
-    SELECT id, ${names}, record FROM plan
+  const cards = db.prepare<[string, string], Card & { lookupVersion: number }>(`
+    SELECT id, ${names}, record, lookupVersion FROM plan
     WHERE conversationId = ? AND workspaceId IS NULL AND status = 'open' AND replacedBy IS NULL AND id <> ?
     ORDER BY seq
   `).all(conversationId, id).filter(card => card.id === target?.id ||
     workspaceNameKey(card.name) === key || workspaceNameKey(card.draftName) === key)
   if (target && !cards.some(card => card.id === target.id)) throw new Error('CORE_PLAN_NOT_FOUND')
-  replace(db, cards, { id, status: 'open', workspaceId: null, record })
-  return cards.map(card => card.id)
+  const source = replace(db, cards, { id, status: 'open', workspaceId: null, record })
+  return {
+    expired: cards.map(card => card.id),
+    inherited: source && { key: 'p:' + source.id, version: source.lookupVersion }
+  }
 }
 
 export function migratePlanReplacements(db: Database.Database) {
