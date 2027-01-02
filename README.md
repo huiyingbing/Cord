@@ -10,7 +10,7 @@
   <a href="https://github.com/huiyingbing/Cord/actions/workflows/test.yml"><img src="https://github.com/huiyingbing/Cord/actions/workflows/test.yml/badge.svg" alt="Tests"></a>
 </p>
 
-![Planning a wedding in Cord: Assistant asks a few questions and sets up three work items, Codex compares hotel quotes, Claude Code writes the invitation and decor plan for the chosen hotel, and shared notes show who decided what](.github/assets/demo.gif)
+![Planning a wedding in Cord: Assistant asks a few questions and sets up three work items, Codex compares hotel quotes, Claude Code writes the invitation and decor plan to match the chosen hotel, shared notes show who recorded what, and asking Assistant or searching brings back an earlier decision](.github/assets/demo.gif)
 
 Codex and Claude Code are good at different things, and each has its own usage limits, so it makes sense to use both. But then one project ends up in two places, and it takes time to figure out what’s finished, what was decided and where the files are.
 
@@ -38,7 +38,7 @@ Click a picture to see it full size.
   <tr>
     <td width="50%" valign="top">
       <b>3. Pick the right agent for each job</b><br>
-      <a href=".github/assets/handoff.png"><img src=".github/assets/handoff.png" alt="A board showing which agent handles each work item, next to a chat where Claude Code has written the invitation and decor plan for the hotel chosen with Codex"></a><br>
+      <a href=".github/assets/handoff.png"><img src=".github/assets/handoff.png" alt="A board showing which agent handles each work item, next to a chat where Claude Code suggests a look to match the hotel chosen with Codex and writes the invitation and decor plan"></a><br>
       Choose Codex or Claude Code by what each does well. Both work from the same notes, so Claude Code already knows the hotel you chose with Codex.
     </td>
     <td width="50%" valign="top">
