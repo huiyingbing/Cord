@@ -30,7 +30,7 @@ Click a picture to see it full size.
     <td width="50%" valign="top">
       <b>2. See the whole project</b><br>
       <a href=".github/assets/timeline.png"><img src=".github/assets/timeline.png" alt="The wedding on a timeline, with a bar for each work item colored by status"></a><br>
-      Manage the plan visually, as you would in Jira. Switch views to see what’s in progress, what’s done and what’s due next.
+      Manage the plan visually, as you would in Jira. Switch views to see what’s in progress, what’s done and what’s due, and let Assistant suggest what to do next.
     </td>
   </tr>
 </table>
@@ -39,12 +39,12 @@ Click a picture to see it full size.
     <td width="50%" valign="top">
       <b>3. Pick the right agent for each job</b><br>
       <a href=".github/assets/handoff.png"><img src=".github/assets/handoff.png" alt="A board showing which agent handles each work item, next to a chat where Claude Code has written the invitation and decor plan for the hotel chosen with Codex"></a><br>
-      Choose Codex or Claude Code by what each does well. Context comes along, so Claude Code already knows the hotel you chose with Codex.
+      Choose Codex or Claude Code by what each does well. Both work from the same notes, so Claude Code already knows the hotel you chose with Codex.
     </td>
     <td width="50%" valign="top">
       <b>4. Pick up where you left off</b><br>
-      <a href=".github/assets/notes.png"><img src=".github/assets/notes.png" alt="Progress for every work item, above shared notes signed by Codex and Claude Code"></a><br>
-      See where everything stands, what was decided and which agent wrote it down. Assistant also suggests what to do next.
+      <a href=".github/assets/recall.png"><img src=".github/assets/recall.png" alt="Assistant lists what’s still due across two Workspaces and explains why the couple didn’t choose The Grandview"></a><br>
+      Ask what’s due or why you chose something. Assistant looks it up across your Workspaces and past chats. You can also search, and the chat opens right at the message.
     </td>
   </tr>
 </table>
@@ -76,7 +76,7 @@ To build a `.dmg` in `release/`, run `npm run package`. The build isn’t notari
 
 **What goes to your agents’ providers.** Your chats are sent to the providers of the agents you use (such as Codex and Claude Code). Each turn also includes your custom instructions and memory. In a work item it includes that Workspace’s notes; in the main conversation, Assistant looks up notes, work items and earlier conversations from any Workspace when it needs them. Anything an agent reads from your files is sent too. Cord may send a short request of its own to summarize progress or update a reminder. Everything goes through each agent’s official tool under your own account, so that provider’s privacy terms apply. Your name and photo in Cord aren’t sent.
 
-**What agents can do.** Depending on the approval mode, an agent can edit and delete files, run commands and go online. Cord follows each agent’s own rules and adds no limits, so an agent may read files outside the Workspace folder. If you’re unsure, choose a mode that asks you first, and keep a backup of important files.
+**What agents can do.** Depending on the approval mode, an agent can edit and delete files, run commands and go online. Cord follows each agent’s own rules and adds no limits, so an agent may read files outside the Workspace folder. If you’re unsure, choose a mode that asks you first, and keep a backup of important files. Commands can keep running after an agent finishes its turn. They’re listed in the chat, where you can stop them, and quitting Cord ends them.
 
 **Sign-in.** You sign in through each agent’s official tool. Cord never asks for your password or copies your credentials.
 
@@ -92,7 +92,7 @@ Cord is built with Electron, React, TypeScript and SQLite.
 | `engines` | Adapters for Codex (`codex app-server`) and Claude Code (`claude -p`) |
 | `contracts` | Types and Zod schemas shared by all of the above |
 
-The interface is sandboxed with no Node access, and every call it makes is validated. Agents write back through a token-protected MCP server that listens only on `127.0.0.1`.
+The interface is sandboxed with no Node access, and every call it makes is validated. Agents look things up in Cord and write back through a token-protected MCP server that listens only on `127.0.0.1`.
 
 Tests sit next to the code they cover, with real-window tests in `e2e`. Run them all with `npm test`.
 
