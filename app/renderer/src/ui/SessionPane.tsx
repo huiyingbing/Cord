@@ -13,6 +13,7 @@ import { recordRows, type RecordView } from '../lib/order.js'
 import { engineName, useChanges, useModelLabel, useStore, useT } from '../lib/store.js'
 import { useTalk } from '../lib/talk.js'
 import { AgentLogo } from './AgentLogo.js'
+import { Commands } from './Commands.js'
 import { Composer, optionLabel } from './Composer.js'
 import { EditDialog } from './EditDialog.js'
 import { PaneToggle } from './Frame.js'
@@ -141,7 +142,7 @@ function findItem(workspaces: WorkspaceView[], id: string | undefined) {
 function ChatTab({ workItemId }: { workItemId: string }) {
   const t = useT()
   const view = useStore((s) => s.sessionView)
-  const { list, shown, act, send, sending, error, setError } = useTalk(view)
+  const { list, shown, act, send, sending, error, setError, commands } = useTalk(view)
   if (!view) return null
   return (
     <>
@@ -150,6 +151,7 @@ function ChatTab({ workItemId }: { workItemId: string }) {
         {sending.map((x) => (
           <SendingRow {...x} key={x.key} variant="session" />
         ))}
+        <Commands key={view.conversation.id} list={commands} act={act} />
       </div>
       <Composer
         key={view.conversation.id}

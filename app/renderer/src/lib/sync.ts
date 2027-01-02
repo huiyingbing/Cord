@@ -81,6 +81,8 @@ export function listen(): () => void {
       })
     } else if (event.type === 'fullScreen') {
       store.set({ fullScreen: event.on })
+    } else if (event.type === 'commands') {
+      store.set({ commands: event.list })
     } else if (event.type === 'engines') {
       void store.detect()
     } else if (event.type === 'login') {

@@ -3,18 +3,18 @@
 import { randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { APPROVAL_MODES, type ApprovalDecision, type EngineCapabilities, type EngineEvent, type EngineInput, type EngineModel, type EngineRun, type QuotaWindow } from '../../contracts/engine.js'
-import { readText } from '../shared/changes.js'
+import { APPROVAL_MODES, type EngineCapabilities, type EngineErrorKind, type EngineEvent, type EngineInput, type EngineModel, type EngineRun, type FollowUp, type QuotaWindow } from '../../contracts/engine.js'
 import { cleanEnv, findBinary, locateBinary } from '../shared/env.js'
-import { spawnJsonl, type JsonlProcess } from '../shared/jsonl.js'
+import { spawnJsonl } from '../shared/jsonl.js'
+import { plainOutput, readTail } from '../shared/output.js'
 import type { PidRegistry } from '../shared/pids.js'
-import { runText, terminate } from '../shared/process.js'
+import { runText } from '../shared/process.js'
 import { isBackgroundRun } from '../shared/run-kind.js'
-import { composePrompt } from '../shared/prompt.js'
 import { AsyncQueue } from '../shared/queue.js'
-import { markAsks } from '../shared/asks.js'
+import type { RunTokens } from '../shared/tokens.js'
 import type { EngineDriver, EngineStatus, LoginSession } from '../types.js'
-import { autoReply, ClaudeMapper, permissionReply, quotaFromUsage } from './mapper.js'
+import { quotaFromUsage } from './mapper.js'
+import { ClaudeProcess } from './process.js'
 
 const SETTING_SOURCES = 'user,project,local'
 
@@ -27,9 +27,14 @@ export interface ClaudeDriverOptions {
   pids: PidRegistry
   binary?: string | null
   onRaw?: (message: unknown) => void
+  tokens?: RunTokens
+  onFollowUp?: (input: FollowUp) => boolean
 }
 
 const CLAUDE_STATE_ENV = { CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1', CLAUDE_CODE_BG_TASKS_REPORT_RUNNING: '1' }
+
+const WEEK_MS = String(7 * 24 * 60 * 60 * 1000)
+export const CLAUDE_TIMEOUT_ENV = { BASH_MAX_TIMEOUT_MS: WEEK_MS, BASH_DEFAULT_BACKGROUND_TIMEOUT_MS: WEEK_MS }
 
 export function claudeArgs(input: EngineInput, sessionId: string, resume: boolean): string[] {
   const setup = isBackgroundRun(input)
@@ -74,7 +79,10 @@ export function claudeModel(m: Json, defaultEffort: unknown): EngineModel {
 export function createClaudeDriver(options: ClaudeDriverOptions): EngineDriver {
   const binary = async () => (options.binary === undefined ? locateBinary('claude') : options.binary)
   const emptyDir = join(options.dataDir, 'engine-cwd', 'claude')
-  const running = new Set<JsonlProcess>()
+  const processes = new Set<ClaudeProcess>()
+  const listeners = new Set<() => void>()
+  const changed = () => listeners.forEach((l) => l())
+  const owner = (id: string) => [...processes].find((p) => p.commands.has(id))
   let capabilities: Promise<EngineCapabilities> | null = null
 
   type Ask = (request: Json) => Promise<Json | null>
@@ -151,79 +159,35 @@ export function createClaudeDriver(options: ClaudeDriverOptions): EngineDriver {
   }
 
   function start(input: EngineInput): EngineRun {
-    const events = new AsyncQueue<EngineEvent>()
     const cwd = input.folders[0] ?? emptyDir
-    const mapper = new ClaudeMapper({ cwd, read: readText })
-    let mode = input.approvalMode
-    const switches = new Map<string, string>()
-    const mark = markAsks()
+    const kept = input.sessionId === null ? undefined : [...processes].find((p) => p.sessionId === input.sessionId && p.open)
+    if (kept && (input.followUp ? kept.waiting : kept.cwd === cwd)) return kept.begin(input)
+    if (kept) void kept.dispose()
     const file = options.binary === undefined ? findBinary('claude') : options.binary
-    const notInstalled: EngineRun = {
-      events,
-      stop: async () => {},
-      respondApproval: async () => {},
-      setApprovalMode: () => {}
-    }
-    if (!file) {
-      events.push({ type: 'error', kind: 'not_installed', message: 'claude not found' })
-      events.end()
-      return notInstalled
-    }
+    if (!file || input.followUp) return failed(file ? 'crashed' : 'not_installed', file ? 'the turn is already gone' : 'claude not found')
     const resume = input.sessionId !== null
     const sessionId = input.sessionId ?? randomUUID()
-    events.push({ type: 'session', sessionId })
     mkdirSync(cwd, { recursive: true })
-    const p = spawnJsonl(file, claudeArgs(input, sessionId, resume), {
-      cwd,
-      env: cleanEnv({ ...CLAUDE_MEMORY_ENV, ...CLAUDE_STATE_ENV, ...(input.mcp ? { CORD_TOKEN: input.mcp.token } : {}) }),
-      onMessage: (message) => {
-        options.onRaw?.(message)
-        const reply = autoReply(message)
-        if (reply) return void p.write(reply)
-        const answer = (message as { response?: { request_id?: string; subtype?: string } }).response
-        const next = switches.get(answer?.request_id ?? '')
-        if (next && answer?.subtype === 'success') mode = next
-        for (const event of mapper.handle(message)) events.push(event.type === 'approval_request' ? { ...event, request: mark(event.request, mode) } : event)
-        if (mapper.finished) {
-          p.endInput()
-          if (mapper.helpers > 0) void terminate(p, 0)
-        }
-      }
-    })
-    running.add(p)
-    options.pids.add(p.pid, 'claude')
-    void p.exited.then(({ stderr }) => {
-      running.delete(p)
-      options.pids.remove(p.pid)
-      for (const event of mapper.exited(stderr)) events.push(event)
-      events.end()
-    })
-    p.write({ type: 'user', message: { role: 'user', content: composePrompt(input) } })
-
-    return {
-      events,
-      async stop() {
-        if (mapper.finished) return void (await p.exited)
-        mapper.stopRequested = true
-        p.write({ type: 'control_request', request_id: `stop-${randomUUID()}`, request: { subtype: 'interrupt' } })
-        p.endInput()
-        await terminate(p)
+    const token = input.mcp ? (options.tokens?.issue() ?? input.mcp.token) : null
+    const started = new ClaudeProcess(
+      {
+        file,
+        args: claudeArgs(input, sessionId, resume),
+        cwd,
+        env: { ...CLAUDE_MEMORY_ENV, ...CLAUDE_STATE_ENV, ...CLAUDE_TIMEOUT_ENV, ...(token && { CORD_TOKEN: token }) },
+        pids: options.pids,
+        tokens: options.tokens,
+        onRaw: options.onRaw,
+        followUp: (f) => options.onFollowUp?.(f) ?? false,
+        changed,
+        exited: () => processes.delete(started)
       },
-      async respondApproval(requestId: string, decision: ApprovalDecision) {
-        const ask = mapper.permissionAsks.get(requestId)
-        if (!ask) return
-        mapper.permissionAsks.delete(requestId)
-        p.write(
-          permissionReply(requestId, decision === 'approve' ? { behavior: 'allow', updatedInput: ask.input } : { behavior: 'deny', message: 'The user declined this action.' })
-        )
-      },
-      setApprovalMode(next: string) {
-        if (next === 'plan' || mapper.finished || mapper.stopRequested) return
-        const id = `mode-${randomUUID()}`
-        switches.set(id, next)
-        p.write({ type: 'control_request', request_id: id, request: { subtype: 'set_permission_mode', mode: next } })
-      }
-    }
+      input,
+      sessionId,
+      token
+    )
+    processes.add(started)
+    return started.begin(input, true)
   }
 
   return {
@@ -278,11 +242,31 @@ export function createClaudeDriver(options: ClaudeDriverOptions): EngineDriver {
       return windows.length ? windows : null
     },
 
+    commands: () => [...processes].flatMap((p) => (p.conversationId === null ? [] : p.commands.list(p.conversationId))),
+    onCommands(listener) {
+      listeners.add(listener)
+    },
+    commandOutput(id) {
+      const file = owner(id)?.commands.outputFile(id)
+      const text = file ? readTail(file) : null
+      return text === null ? null : plainOutput(text)
+    },
+    async stopCommand(id) {
+      await owner(id)?.stopCommand(id)
+    },
+    async release(conversationId) {
+      await Promise.all([...processes].filter((p) => p.conversationId === conversationId).map((p) => p.dispose()))
+    },
+
     async dispose() {
-      await Promise.all([...running].map(async (p) => {
-        p.proc.kill('SIGTERM')
-        await terminate(p, 2000)
-      }))
+      await Promise.all([...processes].map((p) => p.dispose()))
     }
   }
+}
+
+function failed(kind: EngineErrorKind, message: string): EngineRun {
+  const events = new AsyncQueue<EngineEvent>()
+  events.push({ type: 'error', kind, message })
+  events.end()
+  return { events, stop: async () => {}, respondApproval: async () => {}, setApprovalMode: () => {} }
 }

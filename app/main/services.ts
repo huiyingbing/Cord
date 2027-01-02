@@ -16,11 +16,13 @@ import { createCodexDriver } from '../../engines/codex/driver.js'
 import { askShellPath } from '../../engines/shared/env.js'
 import { PidRegistry } from '../../engines/shared/pids.js'
 import { within } from '../../engines/shared/process.js'
+import { RunTokens } from '../../engines/shared/tokens.js'
 import type { EngineDriver, EngineStatus, LoginSession } from '../../engines/types.js'
 import { translate, type TextKey } from '../renderer/src/i18n/index.js'
 import type { CordEvent, EngineState, ModelNames } from '../shared/ipc.js'
 import { linksIn, parseReply } from '../shared/markdown.js'
 import { folderSize, writeNew } from './data.js'
+import { createCommands } from './commands.js'
 import { knownModels, withShownEffort } from './engine-view.js'
 import { listFiles } from './files.js'
 import { withFolder } from './folder.js'
@@ -46,12 +48,14 @@ export interface ServicesOptions {
 
 export async function createServices(options: ServicesOptions) {
   const pids = new PidRegistry(join(options.dataDir, 'engine-pids.json'))
-  pids.killLeftovers()
+  await pids.killLeftovers()
   const shellPath = askShellPath()
 
+  const tokens = new RunTokens()
+  let core: CoreApi | null = null
   const drivers: Record<EngineId, EngineDriver> = {
-    codex: createCodexDriver({ dataDir: options.dataDir, pids, appVersion: app.getVersion() }),
-    claude_code: createClaudeDriver({ dataDir: options.dataDir, pids })
+    codex: createCodexDriver({ dataDir: options.dataDir, pids, tokens, appVersion: app.getVersion() }),
+    claude_code: createClaudeDriver({ dataDir: options.dataDir, pids, tokens, onFollowUp: (input) => !disposed && !!core?.startFollowUp(input) })
   }
 
   const statuses = new Map<EngineId, EngineStatus>()
@@ -90,10 +94,9 @@ export async function createServices(options: ServicesOptions) {
   }
 
   let disposed = false
-  let core: CoreApi | null = null
   const mcp = await startMcpServer((token, body) => {
     if (!core) return Promise.resolve({ status: 503, body: null })
-    return core.handleMcp(token, body)
+    return core.handleMcp(tokens.resolve(token), body)
   })
   try {
     core = createCore({
@@ -115,7 +118,21 @@ export async function createServices(options: ServicesOptions) {
     throw error
   }
   const cord: CoreApi = core
-  cord.onChange((change) => options.send({ type: 'core', ...change }))
+  const commands = createCommands({
+    drivers: Object.values(drivers),
+    exists: (conversationId) => {
+      try {
+        return disposed || !!cord.getConversationView(conversationId)
+      } catch {
+        return false
+      }
+    },
+    send: (list) => options.send({ type: 'commands', list })
+  })
+  cord.onChange((change) => {
+    options.send({ type: 'core', ...change })
+    if (change.entity === 'workspace' || change.entity === 'work_item') commands.prune()
+  })
 
   const onboarding = createOnboardingUsage({
     now: () => Date.now(),
@@ -281,6 +298,12 @@ export async function createServices(options: ServicesOptions) {
     'run.retry': async ({ runId }) => {
       await warm
       return cord.retryRun(runId)
+    },
+    'command.list': () => commands.list(),
+    'command.output': ({ id }) => commands.output(id),
+    'command.stop': async ({ id }) => {
+      await commands.stop(id)
+      return undefined
     },
     'run.fileChange': ({ runId, path }) => cord.getFileChange(runId, path),
     'approval.respond': async ({ runId, requestId, decision }) => {

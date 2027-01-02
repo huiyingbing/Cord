@@ -9,8 +9,10 @@ import type { PidRegistry } from '../shared/pids.js'
 import { runText, within } from '../shared/process.js'
 import { composePrompt } from '../shared/prompt.js'
 import { AsyncQueue } from '../shared/queue.js'
+import type { RunTokens } from '../shared/tokens.js'
 import { markAsks } from '../shared/asks.js'
 import type { EngineDriver, EngineStatus, LoginSession } from '../types.js'
+import { CodexCommands } from './commands.js'
 import { CodexConnection, NoReply } from './connection.js'
 import { isBackgroundRun } from '../shared/run-kind.js'
 import { CODEX_APPROVAL_METHODS, isApprovalElicitation, classifyCodexRequestError, codexSessionLost, CodexMapper, codexApprovalResult, quotaFromCodex } from './mapper.js'
@@ -107,6 +109,7 @@ export interface CodexDriverOptions {
   binary?: string | null
   replyLimitMs?: number
   stopLimitMs?: number
+  tokens?: RunTokens
   onRaw?: (message: { method: string; params: Json; id?: number | string }) => void
 }
 
@@ -116,6 +119,11 @@ export function createCodexDriver(options: CodexDriverOptions): EngineDriver {
   let connection: CodexConnection | null = null
   let loaded = new Map<string, string | null>()
   const helpersOf = new Map<string, Set<string>>()
+  let commands: CodexCommands | null = null
+  const listeners = new Set<() => void>()
+  const conversations = new Map<string, string>()
+  const conversationOf = (threadId: string) =>
+    conversations.get(threadId) ?? conversations.get([...helpersOf].find(([, helpers]) => helpers.has(threadId))?.[0] ?? '')
   let turns = new Map<string, string>()
   let busy = 0
   let capabilities: Promise<EngineCapabilities> | null = null
@@ -123,10 +131,11 @@ export function createCodexDriver(options: CodexDriverOptions): EngineDriver {
   async function connect(forTurn = false): Promise<CodexConnection> {
     const file = await binary()
     if (!file) throw new NotInstalled()
-    if (forTurn && connection && (!connection.alive || (connection.idle && busy === 0 && connection.path !== cleanEnv().PATH))) await connection.close()
+    if (forTurn && connection && (!connection.alive || (connection.idle && busy === 0 && !commands?.running() && connection.path !== cleanEnv().PATH))) await connection.close()
     if (!connection || !connection.alive) {
       mkdirSync(emptyDir, { recursive: true })
-      connection = new CodexConnection(file, emptyDir, options.pids, { version: options.appVersion, replyLimitMs: options.replyLimitMs ?? 15_000, inUse: () => busy > 0 })
+      connection = new CodexConnection(file, emptyDir, options.pids, { version: options.appVersion, replyLimitMs: options.replyLimitMs ?? 15_000, inUse: () => busy > 0 || commands?.running() === true })
+      commands = new CodexCommands(connection, () => listeners.forEach((l) => l()))
       loaded = new Map()
       const running = (turns = new Map<string, string>())
       connection.onNotification((method, params) => {
@@ -232,14 +241,18 @@ export function createCodexDriver(options: CodexDriverOptions): EngineDriver {
       const own = codexWorkspaceWrite(config)
       const rules = codexDeveloperInstructions(input, folderConfig)
       const { thread } = codexTurnSettings(mode, input.folders, own)
-      const threadConfig = codexThreadConfig(input)
       const background = isBackgroundRun(input)
-      const token = input.mcp?.token ?? null
+      const keep = input.sessionId !== null && loaded.has(input.sessionId) && commands?.running([input.sessionId, ...(helpersOf.get(input.sessionId) ?? [])]) === true
+      const runToken = input.mcp?.token ?? null
+      const token = keep ? loaded.get(input.sessionId!)! : runToken && (options.tokens?.issue() ?? runToken)
+      if (token && runToken) options.tokens?.use(token, runToken)
+      const threadConfig = codexThreadConfig(input.mcp && token ? { ...input, mcp: { ...input.mcp, token } } : input)
       let threadId: string
       try {
         if (input.sessionId && loaded.has(input.sessionId) && loaded.get(input.sessionId) === token) threadId = input.sessionId
         else if (input.sessionId) {
           if (loaded.has(input.sessionId)) {
+            options.tokens?.drop(loaded.get(input.sessionId) ?? '')
             loaded.delete(input.sessionId)
             await conn.request('thread/unsubscribe', { threadId: input.sessionId })
           }
@@ -259,6 +272,7 @@ export function createCodexDriver(options: CodexDriverOptions): EngineDriver {
         helpersOf.delete(threadId)
         return using.request('thread/unsubscribe', { threadId }).catch(() => {})
       })
+      if (input.conversationId !== null) conversations.set(threadId, input.conversationId)
       events.push({ type: 'session', sessionId: threadId })
       const helpers = helpersOf.get(threadId) ?? new Set<string>()
       helpersOf.set(threadId, helpers)
@@ -444,6 +458,19 @@ export function createCodexDriver(options: CodexDriverOptions): EngineDriver {
       } catch {
         return null
       }
+    },
+
+    commands: () => commands?.list(conversationOf) ?? [],
+    onCommands(listener) {
+      listeners.add(listener)
+    },
+    commandOutput: (id) => commands?.output(id) ?? null,
+    async stopCommand(id) {
+      await commands?.stop(id)
+    },
+    async release(conversationId) {
+      const threads = [...loaded.keys()].filter((id) => conversations.get(id) === conversationId).flatMap((id) => [id, ...(helpersOf.get(id) ?? [])])
+      await Promise.all(threads.map((id) => commands?.clean(id).catch(() => {})))
     },
 
     async dispose() {

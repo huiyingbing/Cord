@@ -20,18 +20,38 @@ export class ClaudeMapper {
   private readonly paragraphs = new Paragraphs()
   private readonly edits = new Map<string, { change: FileChange; helper: boolean; landed: () => boolean }>()
   stopRequested = false
+  staying = false
   finished = false
   helpers = 0
   private answered = false
+  private cut = false
+  private aside = false
   private state = ''
   private readonly spent = { input: 0, output: 0 }
 
-  constructor(private readonly files: Files = { cwd: '/', read: () => null }) {}
+  constructor(private readonly files: Files = { cwd: '/', read: () => null }, private readonly followUp = false) {}
 
   private rest(): EngineEvent[] {
-    if (this.finished || this.stopRequested || !this.answered || (this.state !== '' && this.state !== 'idle')) return []
+    if (this.finished || (this.state !== '' && this.state !== 'idle')) return []
+    if (this.stopRequested) return this.staying && this.state === 'idle' ? this.close('stopped') : []
+    return this.answered ? this.close('completed') : []
+  }
+
+  private close(reason: 'completed' | 'stopped'): EngineEvent[] {
     this.finished = true
-    return [{ type: 'turn_end', reason: 'completed' }]
+    return [...(reason === 'stopped' ? this.unsettled() : []), { type: 'turn_end', reason }]
+  }
+
+  get unsure(): boolean {
+    return !this.finished && !this.stopRequested && !this.answered && this.aside && this.state === 'idle'
+  }
+
+  settle(): EngineEvent[] {
+    return this.unsure ? this.close('completed') : []
+  }
+
+  passed(): EngineEvent[] | null {
+    return this.cut ? this.close('stopped') : null
   }
 
   private unsettled(): EngineEvent[] {
@@ -124,9 +144,14 @@ export class ClaudeMapper {
           this.spent.output += output
           out.push({ type: 'usage', inputTokens: this.spent.input, outputTokens: this.spent.output })
         }
-        if (this.stopRequested) break
+        const aside = obj(m.origin).kind === 'task-notification' && !this.followUp
+        if (this.stopRequested) {
+          if (!aside) this.cut = true
+          break
+        }
         if (m.is_error !== true && m.subtype === 'success') {
-          this.answered = true
+          if (aside) this.aside = true
+          else this.answered = true
           out.push(...this.rest())
           break
         }

@@ -2,6 +2,7 @@ import lockupUrl from '../assets/cord-lockup.svg'
 import { queuedChars } from '../lib/limit.js'
 import { useStore, useT } from '../lib/store.js'
 import { useTalk } from '../lib/talk.js'
+import { Commands } from './Commands.js'
 import { Composer } from './Composer.js'
 import { OnceButton } from './OnceButton.js'
 import { AssistantText, SendingRow, Timeline } from './Timeline.js'
@@ -9,7 +10,7 @@ import { AssistantText, SendingRow, Timeline } from './Timeline.js'
 export function Chat() {
   const t = useT()
   const view = useStore((s) => s.view)
-  const { list, shown, act, send, sending, error, setError } = useTalk(view)
+  const { list, shown, act, send, sending, error, setError, commands } = useTalk(view)
 
   const hasMessages = !!view && (view.messages.length > 0 || sending.length > 0)
   const openPlan = view?.plans.filter((p) => p.status === 'open').at(-1)
@@ -24,6 +25,7 @@ export function Chat() {
           {sending.map((x) => (
             <SendingRow {...x} key={x.key} variant="main" />
           ))}
+          <Commands key={view.conversation.id} list={commands} act={act} />
         </div>
       ) : (
         <div className="hero-head">

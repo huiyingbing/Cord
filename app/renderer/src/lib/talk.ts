@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ConversationView, FileRef } from '../../../../contracts/conversation.js'
 import { call } from './api.js'
+import { useCommands } from './commands.js'
 import { explain } from './errors.js'
 import { useStick } from './stick.js'
 import { say, useStore } from './store.js'
@@ -50,6 +51,7 @@ export function useTalk(view: ConversationView | null) {
   const total = view?.messages.length ?? 0
   const at = found && view ? view.messages.findIndex((m) => m.id === found.messageId) : -1
   const shown = useShown(conversationId, total, at < 0 ? 0 : total - at + FIRST)
+  const commands = useCommands(conversationId)
   const [error, setError] = useState<string | null>(null)
   const [late, setLate] = useState<Sending[]>([])
   const count = useRef(0)
@@ -81,5 +83,5 @@ export function useTalk(view: ConversationView | null) {
   }
 
   const sending = late.filter((x) => x.conversationId === conversationId && !view?.messages.some((m) => m.id === x.id))
-  return { list, shown, act, send, sending, error, setError }
+  return { list, shown, act, send, sending, error, setError, commands }
 }

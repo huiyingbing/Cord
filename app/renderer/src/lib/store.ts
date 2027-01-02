@@ -3,7 +3,7 @@
 import { create } from 'zustand'
 import type { AppSettings, Conversation, ConversationView, FileRef, Run } from '../../../../contracts/conversation.js'
 import type { CoreChange } from '../../../../contracts/core.js'
-import type { EngineCapabilities, EngineId, QuotaWindow } from '../../../../contracts/engine.js'
+import type { EngineCapabilities, EngineId, QuotaWindow, RunningCommand } from '../../../../contracts/engine.js'
 import type { RestoreResult } from '../../../../contracts/backup.js'
 import type { UiLanguage } from '../../../../contracts/i18n.js'
 import type { WorkItemStatus } from '../../../../contracts/status.js'
@@ -71,6 +71,7 @@ interface State {
   leftError: string | null
   startError: string | null
   assistantUnread: boolean
+  commands: RunningCommand[]
   activity: ItemActivity[] | null
   seen: Record<string, number>
   showHidden: boolean
@@ -146,6 +147,7 @@ export const useStore = create<State>((set, get) => ({
   leftError: null,
   startError: null,
   assistantUnread: false,
+  commands: [],
   activity: null,
   seen: {},
   showHidden: false,
@@ -164,7 +166,7 @@ export const useStore = create<State>((set, get) => ({
     set({ language: info.language, version: info.version, home: info.home, panes: fitPanes(info.panes), folded: info.folded, modelNames: info.modelNames, fullScreen: info.fullScreen, dataError: info.dataError })
     if (info.dataError) return
     const settings = await call('settings.get', undefined)
-    set({ settings })
+    set({ settings, commands: await call('command.list', undefined) })
     if (settings.onboardingDone) {
       await Promise.all([get().openAssistant(), get().refreshWorkspaces()])
       void get()

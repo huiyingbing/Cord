@@ -1,6 +1,7 @@
 // Tracks agent processes so any left over from a crash are stopped at the next launch.
 
 import { execFileSync } from 'node:child_process'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 
@@ -36,22 +37,26 @@ export class PidRegistry {
     this.write(this.read().filter((e) => e.pid !== pid))
   }
 
-  killLeftovers(): number {
-    let killed = 0
-    for (const entry of this.read()) {
-      let command = ''
-      try {
-        command = execFileSync('/bin/ps', ['-p', String(entry.pid), '-o', 'command='], { encoding: 'utf8' })
-      } catch {
-        continue
-      }
-      if (!command.includes(entry.name)) continue
-      try {
-        process.kill(entry.pid, 'SIGKILL')
-        killed++
-      } catch {}
-    }
+  async killLeftovers(graceMs = 3000): Promise<number> {
+    const left = this.read().filter((entry) => running(entry))
     this.write([])
-    return killed
+    for (const { pid } of left) signal(pid, 'SIGTERM')
+    for (const until = Date.now() + graceMs; left.some(running) && Date.now() < until; ) await sleep(50)
+    for (const entry of left) if (running(entry)) signal(entry.pid, 'SIGKILL')
+    return left.length
   }
+}
+
+function running({ pid, name }: Entry): boolean {
+  try {
+    return execFileSync('/bin/ps', ['-p', String(pid), '-o', 'command='], { encoding: 'utf8' }).includes(name)
+  } catch {
+    return false
+  }
+}
+
+function signal(pid: number, name: 'SIGTERM' | 'SIGKILL'): void {
+  try {
+    process.kill(pid, name)
+  } catch {}
 }

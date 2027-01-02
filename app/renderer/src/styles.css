@@ -434,6 +434,24 @@ button:disabled { cursor: default; }
 .diff .gap { color: var(--gray); }
 .diff .sign { width: 8px; flex: none; }
 .diff .line { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.cmds { position: relative; display: flex; }
+.cmds .line { margin-left: 26px; min-height: 26px; padding: 3px 8px; border: 0; border-radius: 8px; background: var(--progress-bg); color: var(--progress); line-height: 20px; text-align: left; }
+.cmds .menu { left: 0; right: 0; display: block; overflow-y: auto; }
+.cmds .menu.up { bottom: calc(100% + 6px); }
+.cmds .menu.down { top: calc(100% + 6px); bottom: auto; }
+.messages .cmds .line { margin-left: 32px; }
+.messages .cmds .menu { left: 32px; right: 32px; }
+.cmd + .cmd { border-top: 1px solid var(--line-soft); }
+.cmd .top { display: flex; align-items: flex-start; gap: 8px; padding: 6px 8px 6px 0; }
+.cmd .top > button:first-child { flex: 1; min-width: 0; min-height: 30px; padding: 5px 0 5px 12px; border: 0; background: transparent; display: flex; align-items: flex-start; gap: 8px; line-height: 20px; text-align: left; }
+.cmd .top:has(> button:first-child:hover) { background: var(--selected); }
+.cmd .top:has(> button:first-child:active) { background: var(--todo); }
+.cmd svg { flex: none; margin-top: 4px; }
+.cmd .name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.cmd .time { flex: none; font-size: 12px; color: var(--gray); }
+.cmd .stop { flex: none; min-height: 30px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: #fff; font-size: 12px; }
+.cmd .code { border-top: 1px solid var(--line-soft); padding: 8px 12px; font: 12px/18px Menlo, monospace; color: var(--gray); white-space: pre-wrap; overflow-wrap: anywhere; }
+.cmd .out { max-height: 240px; overflow-y: auto; }
 .step-list { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
 .step-list > div { display: flex; gap: 8px; align-items: flex-start; line-height: 20px; color: var(--gray); }
 .step-list > .now { color: var(--ink); }

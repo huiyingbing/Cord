@@ -5,6 +5,7 @@ import { spawn } from 'node:child_process'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { MAX_CHANGE_LINES, type EngineInput } from '../../contracts/engine.js'
 import { compare, joinHunks, readText, unifiedHunks, wholeFile } from './changes.js'
+import { MAX_OUTPUT, plainOutput, readTail } from './output.js'
 import { PidRegistry } from './pids.js'
 import { runText } from './process.js'
 import { composePrompt } from './prompt.js'
@@ -54,8 +55,10 @@ describe('PidRegistry', () => {
     reg.add(child.pid, 'sleep')
     reg.add(other.pid, 'claude')
     const exited = new Promise((r) => child.on('exit', r))
-    expect(reg.killLeftovers()).toBe(1)
+    expect(await reg.killLeftovers()).toBe(1)
     await exited
+    // asked to quit first, so it can end what it started
+    expect(child.signalCode).toBe('SIGTERM')
     expect(other.exitCode).toBeNull()
     other.kill()
   })
@@ -166,5 +169,27 @@ describe('what changed', () => {
     writeFileSync(join(dir, 'a.bin'), 'a\0b')
     writeFileSync(join(dir, 'a.txt'), 'ok')
     expect([readText(join(dir, 'a.bin')), readText(join(dir, 'missing')), readText(dir), readText(join(dir, 'a.txt'))]).toEqual([undefined, null, undefined, 'ok'])
+  })
+})
+
+describe('the output of a command', () => {
+  it('drops terminal codes and keeps only the last state of a progress line', () => {
+    expect(plainOutput('\u001b[32mok\u001b[0m\r\n10%\r50%\r100%\n\u001b]0;title\u0007done\n\n')).toBe('ok\n100%\ndone')
+  })
+
+  it('keeps the end of a long output, from the start of a line', () => {
+    const text = plainOutput(Array.from({ length: 9000 }, (_, i) => `line ${i}`).join('\n'))
+    expect(text.length).toBeLessThanOrEqual(MAX_OUTPUT)
+    expect(text).toMatch(/^line \d+\n/)
+    expect(text).toMatch(/line 8999$/)
+    expect(plainOutput('x'.repeat(MAX_OUTPUT * 2))).toHaveLength(MAX_OUTPUT)
+  })
+
+  it('reads only the end of a file, without half a character', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'cord-out-')), 'a.output')
+    writeFileSync(file, '汉'.repeat(100)) // Chinese on purpose: a character that takes three bytes
+    expect(readTail(file, 31)).toBe('汉'.repeat(10)) // Chinese on purpose: a character that takes three bytes
+    expect(readTail(file)).toHaveLength(100)
+    expect(readTail(join(file, 'missing'))).toBeNull()
   })
 })

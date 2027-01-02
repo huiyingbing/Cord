@@ -3,7 +3,7 @@
 import { z } from 'zod'
 import { BackupInfo, RestoreResult } from '../../contracts/backup.js'
 import { AppSettings, Conversation, ConversationConfig, ConversationView, FileRef, Message, Run, UserAvatar, WorkDefaultPatch } from '../../contracts/conversation.js'
-import { ChangeLines, EngineCapabilities, EngineId, QuotaWindow } from '../../contracts/engine.js'
+import { ChangeLines, EngineCapabilities, EngineId, QuotaWindow, RunningCommand } from '../../contracts/engine.js'
 import { UiLanguage } from '../../contracts/i18n.js'
 import type { CoreChange } from '../../contracts/core.js'
 import { SearchResult } from '../../contracts/search.js'
@@ -82,6 +82,9 @@ export const ipcMethods = {
   'message.withdraw': { input: z.object({ messageId: Id }), output: z.boolean() },
   'run.stop': { input: z.object({ conversationId: Id }), output: z.undefined() },
   'run.retry': { input: z.object({ runId: Id }), output: Run },
+  'command.list': { input: z.undefined(), output: z.array(RunningCommand) },
+  'command.output': { input: z.object({ id: Id }), output: z.string().nullable() },
+  'command.stop': { input: z.object({ id: Id }), output: z.undefined() },
   'run.fileChange': { input: z.object({ runId: Id, path: z.string().min(1) }), output: ChangeLines.nullable() },
   'approval.respond': {
     input: z.object({ runId: Id, requestId: Id, decision: z.enum(['approve', 'deny']) }),
@@ -140,6 +143,7 @@ export type CordEvent =
   | ({ type: 'core' } & CoreChange)
   | { type: 'login'; engine: EngineId; ok: boolean }
   | { type: 'engines' }
+  | { type: 'commands'; list: RunningCommand[] }
   | { type: 'fullScreen'; on: boolean }
 
 export interface CordBridge {

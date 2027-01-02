@@ -18,6 +18,11 @@ const fake = vi.hoisted(() => {
     readQuota: () => ask(engine, 'quota'),
     login: () => Promise.resolve({ done: ask(engine, 'login'), cancel: async () => {} }),
     invalidate() {},
+    commands: () => [],
+    onCommands() {},
+    commandOutput: () => null,
+    stopCommand: async () => {},
+    release: async () => {},
     dispose: async () => {}
   })
   return { asked, driver }
