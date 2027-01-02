@@ -5,7 +5,7 @@ import type { CoreApi, CoreChange, CoreDeps } from '../../contracts/core.js'
 import type { EngineId, EngineRun, Step } from '../../contracts/engine.js'
 import { assistantInstructions, workItemInstructions } from '../assistant/instructions.js'
 import { createEventStore, runChange } from '../db/run-events.js'
-import { createRunStore, type Dispatch, type Outcome } from '../db/runs.js'
+import { createRunStore, type Dispatch, type Outcome, type QueuedMessages } from '../db/runs.js'
 import type { SessionContext } from '../db/session-context.js'
 import { getWorkModelContext, type ApprovalUpdates } from '../db/settings.js'
 import { createProgressWriter } from '../db/work-results.js'
@@ -14,7 +14,8 @@ import { createMcpAccess, stepList, type HandoffRequest } from '../mcp/server.js
 import { createOverviewStore, type OverviewUpdates } from '../reminders/overview.js'
 import { createAssistantQueue } from './summary.js'
 
-type RunApi = Pick<CoreApi, 'enterWorkItem' | 'sendMessage' | 'withdrawMessage' | 'stopRun' | 'retryRun' | 'respondApproval' | 'idle'>
+type RunApi = Pick<CoreApi, 'enterWorkItem' | 'sendMessage' | 'withdrawMessage' | 'stopRun' | 'retryRun' | 'startFollowUp'
+  | 'respondApproval' | 'idle'>
 
 interface ActiveRun {
   session: SessionContext
@@ -58,9 +59,9 @@ export function createCoordinator(db: Database.Database, deps: CoreDeps, notify:
   }
   const writeProgress = createProgressWriter(db, deps, notify, updates)
   const jobs = createAssistantQueue(deps, store, writeProgress, overview, scheduleAssistant)
-  let waitingAssistant: string | Dispatch | null = null
+  let waitingAssistant: QueuedMessages | Dispatch | null = null
   function waitingRetry(engine: EngineId) {
-    if (waitingAssistant && typeof waitingAssistant !== 'string' && waitingAssistant.run.engine === engine) {
+    if (waitingAssistant && 'run' in waitingAssistant && waitingAssistant.run.engine === engine) {
       return waitingAssistant
     }
   }
@@ -95,11 +96,11 @@ export function createCoordinator(db: Database.Database, deps: CoreDeps, notify:
     if (!db.open || assistantBusy()) return
     const pending = waitingAssistant
     waitingAssistant = null
-    if (typeof pending === 'string') {
+    if (pending && 'run' in pending) {
+      launch(pending, { announced: true })
+    } else if (pending) {
       const dispatch = store.dispatchQueued(pending)
       if (dispatch) launch(dispatch)
-    } else if (pending) {
-      launch(pending, { announced: true })
     }
     while (db.open && !assistantBusy()) {
       const handoff = store.dispatchHandoff()
@@ -117,8 +118,11 @@ export function createCoordinator(db: Database.Database, deps: CoreDeps, notify:
     if (active.get(run.conversationId) !== current) return
     const autoRetry = current.canRetry && outcome.status === 'failed'
       && (outcome.errorKind === 'network' || outcome.errorKind === 'provider_error')
-    const { next, usage, notice, summary } = store.finish(current.dispatch, outcome, autoRetry, current.skipSummary, current.session)
+    const { next, usage, notice, summary, waitingForAssistant } = store.finish(current.dispatch, outcome, autoRetry, {
+      skipSummary: current.skipSummary, session: current.session, assistantBusy: jobs.running
+    })
     active.delete(run.conversationId)
+    if (waitingForAssistant) waitingAssistant = waitingForAssistant
     if (summary) jobs.enqueue(summary)
     if (next) launch(next, { canRetry: !autoRetry })
     notify(runChange(run))
@@ -180,7 +184,7 @@ export function createCoordinator(db: Database.Database, deps: CoreDeps, notify:
     if (!current.stopping) finish(current, outcome)
   }
 
-  function launch(dispatch: Dispatch, { canRetry = true, announced = false } = {}) {
+  function launch(dispatch: Dispatch, { canRetry = true, announced = false, followUp = false } = {}) {
     const { run, effort, prompt, sessionId } = dispatch
     let handle: EngineRun
     let session: SessionContext
@@ -198,7 +202,8 @@ export function createCoordinator(db: Database.Database, deps: CoreDeps, notify:
           assistantHandoffFlags(dispatch.handoff)
         )
       handle = deps.engines[run.engine].start({
-        runId: run.id, sessionId, prompt, model: run.model, effort, approvalMode: run.approvalMode,
+        runId: run.id, conversationId: run.conversationId, followUp, sessionId, prompt,
+        model: run.model, effort, approvalMode: run.approvalMode,
         cordRules: session.cordRules, rulesUpdated: session.rulesUpdated, cordInstructions,
         customInstructions, memory, workspaceRecord, handoff: dispatch.handoff,
         folders, allowedTools: ['web_search'], mcp
@@ -219,17 +224,17 @@ export function createCoordinator(db: Database.Database, deps: CoreDeps, notify:
     return { ...run, userMessageIds: [...run.userMessageIds] }
   }
 
-  function notifyDispatch({ run, sentIds, approvalChanged, workItemId }: Dispatch) {
+  function notifyDispatch({ run, messageIds, approvalChanged, workItemId }: Dispatch) {
     const { conversationId } = run
     if (workItemId !== null) overview.dispatched(workItemId)
     if (approvalChanged) notify({ entity: 'conversation', id: conversationId })
-    for (const id of sentIds) notify({ entity: 'message', id, conversationId })
+    for (const id of messageIds) notify({ entity: 'message', id, conversationId })
     notify({ entity: 'message', id: run.replyMessageId, conversationId })
     notify(runChange(run))
   }
 
-  function launchUserRun(dispatch: Dispatch) {
-    const run = launch(dispatch)
+  function launchConversationRun(dispatch: Dispatch, options?: { followUp: boolean }) {
+    const run = launch(dispatch, options)
     if (dispatch.workItemId === null && run.status === 'failed') scheduleAssistant()
     return run
   }
@@ -269,8 +274,8 @@ export function createCoordinator(db: Database.Database, deps: CoreDeps, notify:
     },
     sendMessage(conversationId, text, refs) {
       const { message, dispatch, waitingForAssistant } = store.send(conversationId, text, refs, jobs.running)
-      if (waitingForAssistant) waitingAssistant = conversationId
-      if (dispatch) launchUserRun(dispatch)
+      if (waitingForAssistant) waitingAssistant ??= waitingForAssistant
+      if (dispatch) launchConversationRun(dispatch)
       else notify({ entity: 'message', id: message.id, conversationId })
       return message
     },
@@ -288,12 +293,20 @@ export function createCoordinator(db: Database.Database, deps: CoreDeps, notify:
         notifyDispatch(dispatch)
         return { ...dispatch.run, userMessageIds: [...dispatch.run.userMessageIds] }
       }
-      return launchUserRun(dispatch)
+      return launchConversationRun(dispatch)
+    },
+    startFollowUp(input) {
+      const pending = waitingAssistant && 'conversationId' in waitingAssistant && waitingAssistant.conversationId === input.conversationId
+        ? waitingAssistant : null
+      const dispatch = store.startFollowUp(input, pending?.afterSeq)
+      if (!dispatch) return null
+      if (pending) waitingAssistant = null
+      return launchConversationRun(dispatch, { followUp: true })
     },
     async stopRun(conversationId) {
       const current = active.get(conversationId)
       if (current) await beginStop(current)
-      else if (waitingAssistant && typeof waitingAssistant !== 'string' && waitingAssistant.run.conversationId === conversationId) {
+      else if (waitingAssistant && 'run' in waitingAssistant && waitingAssistant.run.conversationId === conversationId) {
         const { finished } = store.finish(waitingAssistant, { status: 'stopped' }, false)
         waitingAssistant = null
         notify(runChange(finished))

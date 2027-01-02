@@ -338,6 +338,7 @@
   "weekShort.6": "六",
   "session.joined": "Assistant 拉你和 {engine} 建了群聊 · {date}",
   "session.progressUpdated": "最近动态已更新 · {text}",
+  "session.commandDone": "后台命令跑完了：{name}",
   "intro.lead": "这个群聊只做「{title}」，由 {engine} 负责。",
   "intro.description": "要做的事：{text}",
   "intro.due": "截止日期是 {date}。",

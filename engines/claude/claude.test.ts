@@ -20,7 +20,7 @@ function replay(name: string, setup: (m: ClaudeMapper) => void = () => {}): Engi
 const text = (events: EngineEvent[]) => events.map((e) => (e.type === 'text_delta' ? e.text : '')).join('')
 
 const base: EngineInput = {
-  runId: 'r', sessionId: null, prompt: 'hi', cordRules: '', rulesUpdated: false, cordInstructions: '', handoff: null, customInstructions: '', memory: '', workspaceRecord: '',
+  runId: 'r', conversationId: null, followUp: false, sessionId: null, prompt: 'hi', cordRules: '', rulesUpdated: false, cordInstructions: '', handoff: null, customInstructions: '', memory: '', workspaceRecord: '',
   model: 'opus', effort: null, folders: [], allowedTools: [], approvalMode: 'manual', mcp: null
 }
 

@@ -261,7 +261,7 @@ describe('Codex settings', () => {
 
   it('asks Codex to use its own edit tool so changes can be shown, except in background work', () => {
     const input: EngineInput = {
-      runId: 'r', sessionId: null, prompt: 'Change this', cordRules: 'Rules', rulesUpdated: false, cordInstructions: 'Notes', handoff: null, customInstructions: '', memory: '', workspaceRecord: '',
+      runId: 'r', conversationId: null, followUp: false, sessionId: null, prompt: 'Change this', cordRules: 'Rules', rulesUpdated: false, cordInstructions: 'Notes', handoff: null, customInstructions: '', memory: '', workspaceRecord: '',
       model: 'm', effort: null, folders: ['/a'], allowedTools: ['web_search'], approvalMode: 'ask', mcp: { url: 'http://127.0.0.1:5/mcp', token: 't' }
     }
     expect(codexDeveloperInstructions(input, {}).developerInstructions).toMatch(/^Rules\n[^<]*apply_patch/)

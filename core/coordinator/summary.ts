@@ -39,7 +39,8 @@ export function createAssistantQueue(
   async function generate(job: Job, { config, ...request }: Request) {
     const { engine, model, effort } = config
     job.handle = deps.engines[engine].start({
-      runId: deps.newId(), sessionId: null, model, effort, approvalMode: nativeApprovalMode(deps, engine),
+      runId: deps.newId(), conversationId: null, followUp: false, sessionId: null,
+      model, effort, approvalMode: nativeApprovalMode(deps, engine),
       ...request, cordRules: '', rulesUpdated: false,
       folders: [], allowedTools: [], workspaceRecord: '', mcp: null, handoff: null
     })

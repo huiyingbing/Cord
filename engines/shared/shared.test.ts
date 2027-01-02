@@ -12,7 +12,7 @@ import { AsyncQueue } from './queue.js'
 import { markAsks } from './asks.js'
 
 const base: EngineInput = {
-  runId: 'r', sessionId: null, prompt: 'Any good food nearby?', cordRules: '', rulesUpdated: false, cordInstructions: '', handoff: null, customInstructions: '', memory: '',
+  runId: 'r', conversationId: null, followUp: false, sessionId: null, prompt: 'Any good food nearby?', cordRules: '', rulesUpdated: false, cordInstructions: '', handoff: null, customInstructions: '', memory: '',
   workspaceRecord: '', model: 'm', effort: null, folders: [], allowedTools: [], approvalMode: 'ask', mcp: null
 }
 

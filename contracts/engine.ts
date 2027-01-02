@@ -56,8 +56,10 @@ export type McpAccess = z.infer<typeof McpAccess>
 
 export const EngineInput = z.object({
   runId: z.string().min(1),
+  conversationId: z.string().min(1).nullable(),
   sessionId: z.string().min(1).nullable(),
   prompt: z.string(),
+  followUp: z.boolean(),
   cordRules: z.string(),
   rulesUpdated: z.boolean(),
   cordInstructions: z.string(),
@@ -133,6 +135,24 @@ export const EngineEvent = z.discriminatedUnion('type', [
   z.object({ type: z.literal('compacted') })
 ])
 export type EngineEvent = z.infer<typeof EngineEvent>
+
+export const RunningCommand = z.object({
+  id: z.string().min(1),
+  engine: EngineId,
+  conversationId: z.string().min(1),
+  name: z.string().min(1).nullable(),
+  command: z.string(),
+  startedAt: z.number()
+})
+export type RunningCommand = z.infer<typeof RunningCommand>
+
+export const FollowUp = z.object({
+  engine: EngineId,
+  conversationId: z.string().min(1),
+  sessionId: z.string().min(1),
+  commands: z.array(z.string().min(1))
+})
+export type FollowUp = z.infer<typeof FollowUp>
 
 export type ApprovalDecision = 'approve' | 'deny'
 

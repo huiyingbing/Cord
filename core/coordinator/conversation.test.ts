@@ -118,7 +118,8 @@ describe('main conversation runs', () => {
     expect(view().runs).toMatchObject([{ status: 'running', userMessageIds: [a.id] }])
     expect(engine.runs).toHaveLength(1)
     expect(engine.last.input).toEqual({
-      runId: view().runs[0]!.id, sessionId: null, prompt: 'A', model: 'A', effort: 'high', approvalMode: 'ask',
+      runId: view().runs[0]!.id, conversationId: id, followUp: false, sessionId: null, prompt: 'A',
+      model: 'A', effort: 'high', approvalMode: 'ask',
       cordRules: expect.stringContaining('propose_plan'), rulesUpdated: false,
       cordInstructions: expect.stringContaining('no Workspaces'),
       customInstructions: '', memory: '', workspaceRecord: '', handoff: null, folders: [],

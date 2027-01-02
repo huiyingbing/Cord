@@ -24,6 +24,42 @@ describe('database initialization', () => {
     rmSync(dir, { recursive: true, force: true })
   })
 
+  it('retries a user message from v21 and accepts a follow-up on the preserved session', async () => {
+    const old = new Database(file)
+    try {
+      initializeDatabase(old, migrations.slice(0, 21))
+      old.exec(`
+        INSERT INTO conversation (id,kind,config,createdAt) VALUES
+          ('main','assistant','{"engine":"claude_code","model":"A","effort":"high","approvalMode":"ask"}',1);
+        INSERT INTO engine_session (conversationId,engine,sessionId) VALUES ('main','claude_code','original');
+        INSERT INTO run (id,conversationId,engine,model,effort,approvalMode,attempt,status,startedAt,hasSession)
+          VALUES ('r','main','claude_code','A','high','ask',1,'running',2,1);
+        INSERT INTO message (id,conversationId,author,text,createdAt,delivery,runId) VALUES
+          ('question','main','user','Start export',2,'sent',NULL), ('reply','main','agent','Starting',2,NULL,'r');
+        INSERT INTO run_input VALUES ('r',0,'question');
+      `)
+    } finally {
+      old.close()
+    }
+    const deps = fakeDeps(dir)
+    const engine = deps.engines.claude_code as FakeEngine
+    const core = createCore(deps)
+    try {
+      expect(core.schemaVersion()).toBe(22)
+      expect(core.retryRun('r').userMessageIds).toEqual(['question'])
+      expect(engine.last.input).toMatchObject({ followUp: false, sessionId: 'original', prompt: 'Start export' })
+      engine.last.finish()
+      await core.idle()
+      core.startFollowUp({ conversationId: 'main', engine: 'claude_code', sessionId: 'original', commands: ['Export'] })
+      expect(engine.last.input).toMatchObject({ followUp: true, sessionId: 'original', model: 'A', effort: 'high' })
+      engine.last.finish()
+      await core.idle()
+      expect(core.getConversationView('main').messages[1]?.text).toBe('Starting')
+    } finally {
+      core.close()
+    }
+  })
+
   it('resumes v20 sessions with unread projects and resends rules until each session completes', async () => {
     const old = new Database(file)
     try {
@@ -75,7 +111,7 @@ describe('database initialization', () => {
         engine.last.finish()
         await core.idle()
       }
-      expect(core.schemaVersion()).toBe(21)
+      expect(core.schemaVersion()).toBe(22)
     } finally {
       core.close()
     }
@@ -156,7 +192,7 @@ describe('database initialization', () => {
       expect(input.handoff).toBe(handoff)
       expect(input.cordInstructions.includes('里提到：')).toBe(handoff.includes('"topic"'))
       expect(input.cordInstructions.includes('recentConversation')).toBe(handoff.includes('"recentConversation"'))
-      expect(core.schemaVersion()).toBe(21)
+      expect(core.schemaVersion()).toBe(22)
     } finally {
       core.close()
     }
@@ -294,7 +330,7 @@ describe('database initialization', () => {
       expect(() => core.updateWorkspace('w', { ...config, name: 'Other' })).toThrow('CORE_NAME_TAKEN')
       expect(core.getSettings()).toMatchObject({ avatar: null, userName: 'Robin',
         workDefaults: { codex: { model: 'custom', effort: 'low' } } })
-      expect(core.schemaVersion()).toBe(21)
+      expect(core.schemaVersion()).toBe(22)
     } finally {
       core.close()
     }
@@ -475,7 +511,7 @@ describe('database initialization', () => {
         { id: 'a', title: 'Draft', start: null, due: '2026-12-12', status: 'done' },
         { id: 'b', title: 'Review', start: null, due: null, dependsOn: ['a'] }
       ])
-      expect(core.schemaVersion()).toBe(21)
+      expect(core.schemaVersion()).toBe(22)
       const plans = core.getConversationView('c').plans
       const plan = plans[0]!
       expect(plan.proposed).toEqual({ ...proposed, items: [{ ...first, start: null }, { ...second, start: null }] })
@@ -511,7 +547,7 @@ describe('database initialization', () => {
     }
     const core = createCore(fakeDeps(dir))
     try {
-      expect(core.schemaVersion()).toBe(21)
+      expect(core.schemaVersion()).toBe(22)
       expect(core.getConversationView('c')).toMatchObject({
         conversation: { kind: 'assistant', workItemId: null },
         messages: [{ id: 'u' }, { id: 'a' }, { author: 'assistant', text: 'Workspace created' }],
@@ -548,7 +584,7 @@ describe('database initialization', () => {
     }
     const core = createCore(fakeDeps(dir))
     try {
-      expect(core.schemaVersion()).toBe(21)
+      expect(core.schemaVersion()).toBe(22)
       expect(core.getConversationView('c')).toMatchObject({ artifacts: [], sentQuestions: [], runs: [] })
       expect(core.enterWorkItem('i').id).toBe('c')
       core.enterWorkItem('i')
@@ -583,7 +619,7 @@ describe('database initialization', () => {
         { id: 'u', text: 'Earlier', delivery: 'sent', files: [] },
         { id: 'q', text: 'Queued', delivery: 'queued', files: [] }
       ])
-      expect(core.schemaVersion()).toBe(21)
+      expect(core.schemaVersion()).toBe(22)
       expect(core.sendMessage('c', 'Continue', [])).toMatchObject({ files: [], delivery: 'sent' })
       expect((deps.engines.codex as FakeEngine).last.input.prompt).toBe('Queued\n\nContinue')
     } finally {
@@ -619,7 +655,7 @@ describe('database initialization', () => {
       const day = `${date.getMonth() + 1}/${date.getDate()}`
       const text = `Budget of 20,000record.signature{who=Codex,title=Draft,date=${day}}\nTax includedrecord.signatureNoItem{who=Codex,date=${day}}\nIn person`
       expect(core.getWorkspaceRecord('w')).toEqual({ workspaceId: 'w', text, updatedAt: 7 })
-      expect(core.schemaVersion()).toBe(21)
+      expect(core.schemaVersion()).toBe(22)
       core.setWorkspaceRecord('w', text.replace('20,000', '30,000'))
       const config = core.getWorkspaceConfig('w')
       config.items.shift()
@@ -648,7 +684,7 @@ describe('database initialization', () => {
     const core = createCore(fakeDeps(dir))
     try {
       expect(core.getSettings()).toMatchObject({ userName: '', workDefaults: INITIAL_WORK_DEFAULTS })
-      expect(core.schemaVersion()).toBe(21)
+      expect(core.schemaVersion()).toBe(22)
       expect(core.getWorkspace('w').items).toMatchObject([
         { id: 'a', model: 'legacy', effort: 'low' }, { id: 'b', model: 'opus', effort: null }
       ])

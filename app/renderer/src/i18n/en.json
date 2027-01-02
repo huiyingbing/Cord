@@ -338,6 +338,7 @@
   "weekShort.6": "Sat",
   "session.joined": "Assistant started a group chat with you and {engine} · {date}",
   "session.progressUpdated": "Recent activity updated · {text}",
+  "session.commandDone": "Background command finished: {name}",
   "intro.lead": "This chat is only for “{title}”, handled by {engine}.",
   "intro.description": "What to do: {text}",
   "intro.due": "Due {date}.",

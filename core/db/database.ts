@@ -33,7 +33,8 @@ export const migrations: readonly Migration[] = [
   planSnapshotSchema, planRecordSchema, migratePlanReplacements, deliverySchema,
   `ALTER TABLE workspace ADD COLUMN position INTEGER NOT NULL DEFAULT 0;
    UPDATE workspace SET position = seq;`,
-  itemApprovalAndRefsSchema, runOutputSchema, lookupSchema
+  itemApprovalAndRefsSchema, runOutputSchema, lookupSchema,
+  'ALTER TABLE run ADD COLUMN followUpPrompt TEXT;'
 ]
 
 export function readSchemaVersion(db: Database.Database): number {

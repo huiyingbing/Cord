@@ -107,7 +107,7 @@ const userConfig = (network_access: boolean) =>
   writeFileSync(join(dir, 'config.json'), JSON.stringify({ sandbox_mode: 'workspace-write', sandbox_workspace_write: { network_access, writable_roots: [] } }))
 
 const input = (approvalMode: string): EngineInput => ({
-  runId: 'r', sessionId: null, prompt: 'hello', cordRules: '', rulesUpdated: false, cordInstructions: '', handoff: null, customInstructions: '', memory: '', workspaceRecord: '',
+  runId: 'r', conversationId: null, followUp: false, sessionId: null, prompt: 'hello', cordRules: '', rulesUpdated: false, cordInstructions: '', handoff: null, customInstructions: '', memory: '', workspaceRecord: '',
   model: 'm', effort: 'low', approvalMode, folders: [dir], allowedTools: ['web_search'], mcp: { url: 'http://127.0.0.1:1/mcp', token: 'k' }
 })
 const sentSoFar = () => {

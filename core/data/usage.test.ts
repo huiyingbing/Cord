@@ -62,7 +62,7 @@ afterEach(() => {
 })
 
 it('preserves Workspace data, memory, reminders and chat on v10 upgrade without backfilling usage', () => {
-  expect(core.schemaVersion()).toBe(21)
+  expect(core.schemaVersion()).toBe(22)
   expect(core.getWorkspace('w').items).toMatchObject([{ title: 'Summarize' }])
   expect(core.getMemory().text).toBe('Reply in Chinese')
   expect(core.getOverviewReminder('w').text).toBe('Old reminder')

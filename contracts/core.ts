@@ -1,7 +1,7 @@
 // The interface between the app and core. The app supplies time, IDs, translations and engines, which keeps core deterministic and easy to test.
 
 import type { AppSettings, Conversation, ConversationConfig, ConversationView, FileRef, Message, Run, WorkDefaultPatch } from './conversation.js'
-import type { ApprovalDecision, ChangeLines, EngineAdapter, EngineId } from './engine.js'
+import type { ApprovalDecision, ChangeLines, EngineAdapter, EngineId, FollowUp } from './engine.js'
 import type { Translate } from './i18n.js'
 import type { Activity, Artifact, EngineContext, ItemActivity, MovePlace, OverviewReminder, Plan, PlanConfig, Progress, Reminder, UserMemory, WorkItem, WorkItemPatch, WorkspaceRecord, WorkspaceView } from './workspace.js'
 import type { BackupInfo } from './backup.js'
@@ -66,6 +66,7 @@ export interface CoreApi {
   withdrawMessage(messageId: string): boolean
   stopRun(conversationId: string): Promise<void>
   retryRun(runId: string): Run
+  startFollowUp(input: FollowUp): Run | null
   respondApproval(runId: string, requestId: string, decision: ApprovalDecision): Promise<void>
   idle(): Promise<void>
 

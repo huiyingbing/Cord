@@ -549,7 +549,7 @@ it('preserves v18 messages, models and approval choices and fills missing modes 
       expect((deps.engines.codex as FakeEngine).last.input.prompt).toBe(
         `Check both spreadsheets\n\nReferenced files:\n${files.join('\n')}\n\nContinue`
       )
-      expect(core.schemaVersion()).toBe(21)
+      expect(core.schemaVersion()).toBe(22)
     } finally {
       core.close()
     }
@@ -574,7 +574,7 @@ it('opens v19 conversations after upgrade and restore with no file changes or st
   function check() {
     const core = createCore(deps)
     try {
-      expect(core.schemaVersion()).toBe(21)
+      expect(core.schemaVersion()).toBe(22)
       expect(core.getConversationView('main')).toMatchObject({
         messages: [{ text: 'Old reply' }], runs: [{ id: 'r', status: 'stopped' }], changedFiles: [], steps: []
       })

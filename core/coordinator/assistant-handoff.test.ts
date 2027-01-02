@@ -102,7 +102,7 @@ it('requires a main conversation after migration but accepts a first-turn handof
     workspace: 'Admissions', workItem: 'Verify data', topic, details, userMessages: []
   })
   expect(core.getConversationView(id).runs).toMatchObject([{ userMessageIds: [] }])
-  expect(core.schemaVersion()).toBe(21)
+  expect(core.schemaVersion()).toBe(22)
 })
 
 it('requires both handoff fields and counts trimmed details by Unicode code point', async () => {

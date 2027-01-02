@@ -71,6 +71,11 @@ const progressRules = `Summarize only this work item's latest meaningful activit
 export const progressDescription = `Call update_progress only for new progress on this work item, even when also handing off a separate topic. Shorten and retry if rejected.
 ${progressRules}`
 
+export function followUpPrompt(commands: string[]) {
+  const done = commands.length ? `These background commands have finished.\n${JSON.stringify(commands)}\n` : ''
+  return `${done}Please continue and tell the user the result.`
+}
+
 export const noProgress = 'NO_PROGRESS'
 
 export function summaryPrompt(

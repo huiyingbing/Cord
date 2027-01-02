@@ -1,15 +1,16 @@
 import Database from 'better-sqlite3'
 import { FileRef, type Conversation, type ConversationConfig, type Message, type Run } from '../../contracts/conversation.js'
 import type { CoreChange, CoreDeps } from '../../contracts/core.js'
-import type { EngineErrorKind } from '../../contracts/engine.js'
+import type { EngineErrorKind, FollowUp } from '../../contracts/engine.js'
 import type { WorkItem } from '../../contracts/workspace.js'
+import { followUpPrompt } from '../assistant/instructions.js'
 import { insertUsage } from '../data/usage.js'
 import { assistantHandoff, messagePrompt, firstHandoff, firstPrompt, introduce, queueAssistantHandoff, switchHandoff } from '../handoff/materials.js'
 import { artifactPath } from '../mcp/artifact.js'
 import type { HandoffRequest } from '../mcp/server.js'
 import { getWorkspaceRecord } from './workspace-record.js'
 import { assistantId, ensureItemSession, getConversation, saveConversationMode } from './conversations.js'
-import { insertAssistantMessage } from './entries.js'
+import { insertAssistantMessage, insertNote } from './entries.js'
 import { saveSessionContext, sessionContext, workspaceDirectory, type SessionContext } from './session-context.js'
 import { currentApprovalMode, getDefaultFolder } from './settings.js'
 import { getCustomInstructions, getMemory } from './user.js'
@@ -22,6 +23,8 @@ type UserMessage = Extract<Message, { author: 'user' }>
 type Input = Pick<UserMessage, 'id' | 'text'> & { files: string; refs: string }
 type ModelConfig = Pick<ConversationConfig, 'engine' | 'model' | 'effort'>
 
+export type QueuedMessages = { conversationId: string; afterSeq: number }
+
 export interface Dispatch {
   run: Run
   workItemId: string | null
@@ -30,7 +33,8 @@ export interface Dispatch {
   sessionId: string | null
   handoff: string | null
   prompt: string
-  sentIds: string[]
+  messageIds: string[]
+  followUp?: { prompt: string; afterSeq: number }
 }
 
 export type Outcome =
@@ -63,9 +67,9 @@ export function createRunStore(db: Database.Database, deps: CoreDeps) {
     WHERE i.runId = ? ORDER BY i.position
   `)
 
-  function readQueue(conversationId: string): Input[] {
-    return db.prepare<[string], Input>(`
-      SELECT id, text, files, refs FROM message WHERE conversationId = ? AND delivery = 'queued' ORDER BY seq
+  function readQueue(conversationId: string) {
+    return db.prepare<[string], Input & { seq: number }>(`
+      SELECT seq, id, text, files, refs FROM message WHERE conversationId = ? AND delivery = 'queued' ORDER BY seq
     `).all(conversationId)
   }
 
@@ -79,8 +83,9 @@ export function createRunStore(db: Database.Database, deps: CoreDeps) {
 
   function createRun(
     conversation: Conversation, queued: Input[],
-    { attempt = 1, previous = [], retryOf, config = conversation.config, handoff = null }: {
+    { attempt = 1, previous = [], retryOf, config = conversation.config, handoff = null, followUp }: {
       attempt?: number; previous?: Input[]; retryOf?: string; config?: ModelConfig; handoff?: string | null
+      followUp?: { prompt: string; afterSeq?: number }
     } = {}
   ): Dispatch {
     const { id: conversationId, workItemId } = conversation
@@ -90,7 +95,7 @@ export function createRunStore(db: Database.Database, deps: CoreDeps) {
     let session = db.prepare<[string, string], { sessionId: string }>(
       'SELECT sessionId FROM engine_session WHERE conversationId = ? AND engine = ?'
     ).get(conversationId, engine)
-    if (attempt === 1) {
+    if (attempt === 1 && !followUp) {
       const last = lastRun.get(conversationId)
       const switched = last && last.engine !== engine
       const restart = engine === 'claude_code' && lastClaude.get(conversationId)?.errorKind === 'context_too_long'
@@ -123,9 +128,9 @@ export function createRunStore(db: Database.Database, deps: CoreDeps) {
       userMessageIds: inputs.map(m => m.id), replyMessageId: deps.newId(), startedAt: deps.now(), endedAt: null
     }
     db.prepare(`
-      INSERT INTO run (id, conversationId, engine, model, effort, approvalMode, attempt, status, startedAt, handoff)
-      VALUES (?, ?, ?, ?, ?, ?, ?, 'running', ?, ?)
-    `).run(run.id, conversationId, engine, model, effort, approvalMode, attempt, run.startedAt, handoff)
+      INSERT INTO run (id, conversationId, engine, model, effort, approvalMode, attempt, status, startedAt, handoff, followUpPrompt)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 'running', ?, ?, ?)
+    `).run(run.id, conversationId, engine, model, effort, approvalMode, attempt, run.startedAt, handoff, followUp?.prompt ?? null)
     if (retryOf) {
       db.prepare('INSERT INTO run_topic SELECT ?, sourceId FROM run_topic WHERE runId = ?').run(run.id, retryOf)
     } else {
@@ -133,17 +138,39 @@ export function createRunStore(db: Database.Database, deps: CoreDeps) {
       for (const source of sourceIds) insertTopic.run(run.id, source)
     }
     inputs.forEach((m, position) => insertInput.run(run.id, position, m.id))
-    db.prepare(`
+    const reply = db.prepare(`
       INSERT INTO message (id, conversationId, author, text, createdAt, runId)
       VALUES (?, ?, 'agent', '', ?, ?)
     `).run(run.replyMessageId, conversationId, run.startedAt, run.id)
 
+    const prompts = inputs.map(input => messagePrompt(input))
+    if (followUp) prompts.unshift(followUp.prompt)
+    else if (workItemId !== null && !inputs.length) prompts.push(firstPrompt)
     return {
       run, workItemId, approvalChanged, effort, sessionId: session?.sessionId ?? null,
-      handoff, prompt: workItemId !== null && !inputs.length ? firstPrompt : inputs.map(input => messagePrompt(input)).join('\n\n'),
-      sentIds: queued.map(m => m.id)
+      handoff, prompt: prompts.join('\n\n'), messageIds: queued.map(m => m.id),
+      followUp: followUp && { prompt: followUp.prompt, afterSeq: followUp.afterSeq ?? Number(reply.lastInsertRowid) }
     }
   }
+
+  const startFollowUp = db.transaction(({ conversationId, engine, sessionId, commands }: FollowUp, afterSeq?: number) => {
+    if (active.get(conversationId)) return null
+    const last = lastRun.get(conversationId)
+    if (last?.engine !== engine || last.status === 'failed' || last.status === 'interrupted') return null
+    const config = db.prepare<[string, string, string], ModelConfig>(`
+      SELECT r.engine, r.model, r.effort FROM engine_session s
+      JOIN run r ON r.conversationId = s.conversationId AND r.engine = s.engine
+      WHERE s.conversationId = ? AND s.engine = ? AND s.sessionId = ? AND (r.hasSession OR r.status = 'completed')
+      ORDER BY r.seq DESC LIMIT 1
+    `).get(conversationId, engine, sessionId)
+    if (!config) return null
+    const conversation = getConversation(db, conversationId)
+    if (conversation.config.engine !== engine) return null
+    const now = deps.now()
+    const messageIds = commands.map(name => insertNote(db, deps, conversationId, deps.t('session.commandDone', { name }), now).id)
+    const dispatch = createRun(conversation, [], { config, followUp: { prompt: followUpPrompt(commands), afterSeq } })
+    return { ...dispatch, messageIds }
+  })
 
   const restartSession = db.transaction((dispatch: Dispatch): Dispatch => {
     const { run, workItemId } = dispatch
@@ -209,15 +236,17 @@ export function createRunStore(db: Database.Database, deps: CoreDeps) {
       VALUES (?, ?, 'user', ?, ?, ?, ?, 'queued')
     `).run(message.id, conversationId, text, JSON.stringify(files), JSON.stringify(refs), message.createdAt)
     if (active.get(conversationId)) return { message, dispatch: null }
-    if (assistantBusy && conversation.kind === 'assistant') return { message, dispatch: null, waitingForAssistant: true }
+    if (assistantBusy && conversation.kind === 'assistant') {
+      return { message, dispatch: null, waitingForAssistant: { conversationId, afterSeq: 0 } }
+    }
     const dispatch = createRun(conversation, readQueue(conversationId))
     message.delivery = 'sent'
     return { message, dispatch }
   })
 
-  function dispatchQueued(conversationId: string) {
+  function dispatchQueued({ conversationId, afterSeq }: QueuedMessages) {
     const queued = readQueue(conversationId)
-    return queued.length ? createRun(getConversation(db, conversationId), queued) : null
+    return queued.some(m => m.seq > afterSeq) ? createRun(getConversation(db, conversationId), queued) : null
   }
 
   const nextHandoff = db.prepare<[], { seq: number; conversationId: string; handoff: string }>(`
@@ -235,8 +264,9 @@ export function createRunStore(db: Database.Database, deps: CoreDeps) {
 
   const retry = db.transaction((runId: string) => {
     type Previous = ModelConfig & Pick<Run, 'conversationId' | 'attempt' | 'status'> & Pick<Dispatch, 'handoff'>
+      & { followUpPrompt: string | null }
     const previous = db.prepare<[string], Previous>(`
-      SELECT conversationId, attempt, status, engine, model, effort, handoff FROM run WHERE id = ?
+      SELECT conversationId, attempt, status, engine, model, effort, handoff, followUpPrompt FROM run WHERE id = ?
     `).get(runId)
     if (!previous || (previous.status !== 'failed' && previous.status !== 'interrupted')) {
       throw new Error('CORE_RUN_NOT_RETRYABLE')
@@ -246,7 +276,8 @@ export function createRunStore(db: Database.Database, deps: CoreDeps) {
     const conversation = getConversation(db, conversationId)
     const retryConfig = conversation.config.engine === previous.engine ? conversation.config : previous
     return createRun(conversation, readQueue(conversationId), {
-      attempt: attempt + 1, retryOf: runId, previous: readInputs.all(runId), config: retryConfig, handoff: previous.handoff
+      attempt: attempt + 1, retryOf: runId, previous: readInputs.all(runId), config: retryConfig, handoff: previous.handoff,
+      followUp: previous.followUpPrompt === null ? undefined : { prompt: previous.followUpPrompt }
     })
   })
 
@@ -275,7 +306,8 @@ export function createRunStore(db: Database.Database, deps: CoreDeps) {
   }
 
   const finish = db.transaction((
-    dispatch: Dispatch, outcome: Outcome, autoRetry: boolean, skipSummary = false, session?: SessionContext
+    dispatch: Dispatch, outcome: Outcome, autoRetry: boolean,
+    { skipSummary, session, assistantBusy }: { skipSummary?: boolean; session?: SessionContext; assistantBusy?: boolean } = {}
   ) => {
     const { run, workItemId, effort } = dispatch
     const { conversationId, id } = run
@@ -289,14 +321,17 @@ export function createRunStore(db: Database.Database, deps: CoreDeps) {
     `).run(finished)
     clearApprovals.run(id)
     let next: Dispatch | null = null
+    let waitingForAssistant: QueuedMessages | undefined
     if (autoRetry) {
       next = createRun(getConversation(db, conversationId), [], {
         attempt: run.attempt + 1, retryOf: id, previous: readInputs.all(id), handoff: dispatch.handoff,
-        config: { engine: run.engine, model: run.model, effort }
+        config: { engine: run.engine, model: run.model, effort }, followUp: dispatch.followUp
       })
     } else if (outcome.status === 'completed') {
       if (session) saveSessionContext(db, run, session)
-      next = dispatchQueued(conversationId)
+      const queue = { conversationId, afterSeq: dispatch.followUp?.afterSeq ?? 0 }
+      if (workItemId === null && assistantBusy) waitingForAssistant = queue
+      else next = dispatchQueued(queue)
     }
     const usage = errorKind === null ? null : insertUsage(db, deps, endedAt, {
       event: 'engine_error', engine: run.engine, kind: errorKind, interrupted: !autoRetry
@@ -306,7 +341,7 @@ export function createRunStore(db: Database.Database, deps: CoreDeps) {
     const summary = workItemId !== null && outcome.status === 'completed' && !skipSummary
       ? { run: finished, workItemId, progressSeq: latestProgressSeq.get(workItemId)?.seq ?? 0 }
       : null
-    return { finished, next, usage, notice, summary }
+    return { finished, next, usage, notice, summary, waitingForAssistant }
   })
 
   const recover = db.transaction(() => {
@@ -364,6 +399,7 @@ export function createRunStore(db: Database.Database, deps: CoreDeps) {
       }
     },
     send: send.immediate,
+    startFollowUp: startFollowUp.immediate,
     dispatchQueued: db.transaction(dispatchQueued).immediate,
     retry: retry.immediate,
     restartSession: restartSession.immediate,
