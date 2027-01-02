@@ -14,7 +14,7 @@
 
 Different AI agents are good at different things, and each has its own usage limits, so it makes sense to use more than one. But then one project ends up spread across several apps, and it takes time to figure out what’s finished, what was decided and where the files are.
 
-Cord keeps it in one place. Assistant turns your goal into work items and suggests an agent for each, based on what it does well and how much usage you have left. If one runs out, switch to another and pick up where you left off.
+Cord keeps it in one place. Assistant turns your goal into a Workspace of work items and suggests an agent for each, based on what it does well and how much usage you have left. If one runs out, switch to another and pick up where you left off.
 
 Cord currently works with Codex and Claude Code. Support for more agents is planned.
 
