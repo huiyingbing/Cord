@@ -4,7 +4,7 @@
   "version": "0.5.2",
   "private": true,
   "license": "Apache-2.0",
-  "description": "Local Mac app for getting multi-step work done with Codex and Claude Code",
+  "description": "Local Mac app for getting multi-step work done with your AI agents",
   "main": "out/main/index.js",
   "type": "module",
   "scripts": {

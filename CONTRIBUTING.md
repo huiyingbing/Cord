@@ -7,7 +7,7 @@ Thanks for taking a look. Cord is an early project, so bug reports and ideas are
 [Open an issue](https://github.com/huiyingbing/Cord/issues/new) and include:
 
 - your Cord version (Settings › About) and macOS version
-- the agent you were using, Codex or Claude Code
+- the agent you were using
 - what you did, what you expected and what happened instead
 
 Issues are public, so please remove personal details and private conversations from screenshots and logs.
@@ -28,6 +28,6 @@ To run Cord locally, follow [Getting started](README.md#getting-started). Before
 - run `npm test`, which checks types, translations and behavior, and opens the app briefly
 - add any new interface text to both `en.json` and `zh.json` in `app/renderer/src/i18n`
 
-Tests never contact Codex or Claude Code. They replay recordings kept in `engines/*/fixtures`, made from sessions in Chinese with account details removed. A further set of acceptance tests isn’t in this repository yet.
+Tests never contact a real agent. They replay recordings kept in `engines/*/fixtures`, made from sessions in Chinese with account details removed. A further set of acceptance tests isn’t in this repository yet.
 
 By contributing, you agree that your work is licensed under the [Apache License 2.0](LICENSE).

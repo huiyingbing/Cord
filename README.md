@@ -4,17 +4,19 @@
 <h1 align="center">Cord</h1>
 <p align="center">
   <b>Plan with your assistant. Deliver with your experts.</b><br>
-  You set the goal. An assistant that remembers you helps plan the project, and you work through it with Codex and Claude Code, each doing what it does best.
+  You set the goal. An assistant that remembers you helps plan the project, and you work through it with your AI agents, each doing what it does best.
 </p>
 <p align="center">
   <a href="https://github.com/huiyingbing/Cord/actions/workflows/test.yml"><img src="https://github.com/huiyingbing/Cord/actions/workflows/test.yml/badge.svg" alt="Tests"></a>
 </p>
 
-![Planning a wedding in Cord: Assistant asks a few questions and sets up three work items, Codex compares hotel quotes, Claude Code writes the invitation and decor plan to match the chosen hotel, shared notes show who recorded what, and asking Assistant or searching brings back an earlier decision](.github/assets/demo.gif)
+![Planning a wedding in Cord: Assistant asks a few questions and sets up three work items, one agent compares hotel quotes, another writes the invitation and decor plan to match the chosen hotel, shared notes show who recorded what, and asking Assistant or searching brings back an earlier decision](.github/assets/demo.gif)
 
-Codex and Claude Code are good at different things, and each has its own usage limits, so it makes sense to use both. But then one project ends up in two places, and it takes time to figure out what’s finished, what was decided and where the files are.
+Different AI agents are good at different things, and each has its own usage limits, so it makes sense to use more than one. But then one project ends up spread across several apps, and it takes time to figure out what’s finished, what was decided and where the files are.
 
-Cord keeps it in one. Assistant turns your goal into work items and suggests an agent for each, based on what it does well and how much usage you have left. If one runs out, switch to the other and pick up where you left off.
+Cord keeps it in one place. Assistant turns your goal into work items and suggests an agent for each, based on what it does well and how much usage you have left. If one runs out, switch to another and pick up where you left off.
+
+Cord currently works with Codex and Claude Code. Support for more agents is planned.
 
 ## From goal to done
 
@@ -38,8 +40,8 @@ Click a picture to see it full size.
   <tr>
     <td width="50%" valign="top">
       <b>3. Pick the right agent for each job</b><br>
-      <a href=".github/assets/handoff.png"><img src=".github/assets/handoff.png" alt="A board showing which agent handles each work item, next to a chat where Claude Code suggests a look to match the hotel chosen with Codex and writes the invitation and decor plan"></a><br>
-      Choose Codex or Claude Code by what each does well. Both work from the same notes, so Claude Code already knows the hotel you chose with Codex.
+      <a href=".github/assets/handoff.png"><img src=".github/assets/handoff.png" alt="A board showing which agent handles each work item, next to a chat where one agent suggests a look to match the hotel chosen with another and writes the invitation and decor plan"></a><br>
+      Choose the agent that does each job best. They all work from the same notes, so the one writing your invitations already knows which hotel you picked.
     </td>
     <td width="50%" valign="top">
       <b>4. Pick up where you left off</b><br>
@@ -51,13 +53,13 @@ Click a picture to see it full size.
 
 ## Your agents, your setup
 
-Cord runs the official Codex and Claude Code tools on your Mac, under your own accounts. Your plugins, skills and MCP servers work here too, along with each agent’s own approval modes. You can check your usage for both at any time.
+Cord runs each agent’s official tool on your Mac, under your own account. Your plugins, skills and MCP servers work here too, along with each agent’s own approval modes. You can check your usage for each one at any time.
 
 The app is available in English and Simplified Chinese.
 
 ## Getting started
 
-You need an Apple silicon Mac with macOS 27 or later, Node.js 22.12 or later, and [Codex](https://openai.com/codex/) or [Claude Code](https://claude.com/product/claude-code), installed and signed in. You can start with one and add the other later.
+You need an Apple silicon Mac with macOS 27 or later, Node.js 22.12 or later, and at least one supported agent, installed and signed in: [Codex](https://openai.com/codex/) or [Claude Code](https://claude.com/product/claude-code). You can start with one and add more later.
 
 To check for Node.js, run `node -v` in Terminal. If it isn’t found or the version is older than 22.12, install the LTS version from [nodejs.org](https://nodejs.org/en/download), then open a new Terminal window.
 
@@ -89,7 +91,7 @@ Cord is built with Electron, React, TypeScript and SQLite.
 | `app/main`, `app/preload` | Electron main process and the typed bridge to the interface |
 | `app/renderer` | React interface |
 | `core` | Storage, run coordination, handoffs, reminders, search and backups |
-| `engines` | Adapters for Codex (`codex app-server`) and Claude Code (`claude -p`) |
+| `engines` | One adapter per agent: Codex (`codex app-server`) and Claude Code (`claude -p`) |
 | `contracts` | Types and Zod schemas shared by all of the above |
 
 The interface is sandboxed with no Node access, and every call it makes is validated. Agents look things up in Cord and write back through a token-protected MCP server that listens only on `127.0.0.1`.
