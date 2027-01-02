@@ -63,6 +63,7 @@ it('a background command stays listed through the next message and Stop, and its
   const list = pane.locator('.s-messages')
   expect(await list.evaluate((el) => el.lastElementChild!.className), 'the last thing in the conversation').toBe('cmds')
 
+  await expect.poll(() => list.locator('.s-note').count()).toBe(2)
   const before = await list.evaluate((el) => el.scrollTop)
   await line(pane).click()
   const card = pane.getByRole('dialog', { name: 'Running commands' })
